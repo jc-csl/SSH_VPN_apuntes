@@ -1,0 +1,2199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH en la práctica · ASIR</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* Misma familia visual que "Git y GitHub en la práctica" y "Claude Code": navy + cobre + verde.
+   Cada ejercicio es una "diapositiva": situación → tareas → solución desplegable con comandos y salida esperada. */
+:root{
+  --bg:#f3f5fa; --surface:#ffffff; --surface-2:#eef1f8; --ink:#171c2c; --muted:#596079; --line:#dbe0ec;
+  --accent:#b25f25; --accent-soft:#f6e6d9; --indigo:#3c4fc4; --indigo-soft:#e5e8fb;
+  --ok:#0b8763; --ok-soft:#dcf3ea; --bad:#cc3434; --bad-soft:#fbe3e3; --warn:#b77400; --warn-soft:#fbf0d9;
+  --code-bg:#121729; --code-ink:#e3e7f5;
+  --f-display:"Archivo","Segoe UI",system-ui,sans-serif; --f-body:"Source Sans 3","Segoe UI",system-ui,sans-serif; --f-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  --r:12px; color-scheme:light;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#0d111d; --surface:#151a2b; --surface-2:#1c2236; --ink:#e7eaf4; --muted:#a2a9c2; --line:#2b3250;
+  --accent:#e58d52; --accent-soft:#3a2617; --indigo:#93a0ff; --indigo-soft:#232a4f;
+  --ok:#3dcc9c; --ok-soft:#123327; --bad:#ff7070; --bad-soft:#3a1a1d; --warn:#f0b443; --warn-soft:#382a10;
+  --code-bg:#0a0d17; --code-ink:#e3e7f5; color-scheme:dark; }}
+:root[data-theme="dark"]{
+  --bg:#0d111d; --surface:#151a2b; --surface-2:#1c2236; --ink:#e7eaf4; --muted:#a2a9c2; --line:#2b3250;
+  --accent:#e58d52; --accent-soft:#3a2617; --indigo:#93a0ff; --indigo-soft:#232a4f;
+  --ok:#3dcc9c; --ok-soft:#123327; --bad:#ff7070; --bad-soft:#3a1a1d; --warn:#f0b443; --warn-soft:#382a10;
+  --code-bg:#0a0d17; --code-ink:#e3e7f5; color-scheme:dark; }
+
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 17px/1.55 var(--f-body);-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{font-family:var(--f-display);line-height:1.15;text-wrap:balance;margin:0 0 .5em}
+h2{font-size:1.75rem;font-weight:800;letter-spacing:-.01em}
+h3{font-size:1.15rem;font-weight:700}
+p{margin:0 0 .8em}
+a{color:var(--indigo)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
+code,kbd{font-family:var(--f-mono);font-size:.88em}
+:not(pre)>code{background:var(--surface-2);padding:.1em .35em;border-radius:5px;white-space:nowrap}
+kbd{border:1px solid var(--line);border-bottom-width:2px;padding:0 .35em;border-radius:5px;background:var(--surface)}
+img{max-width:100%;height:auto;display:block}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:.45em .7em;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-family:var(--f-display);font-weight:700;font-size:.92em;background:var(--surface-2)}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
+.tw table th:first-child,.tw table td:first-child{padding-left:.9em}
+.tw td code{white-space:normal}
+.cmd td:first-child{min-width:230px}
+
+/* ── estructura ───────────────────────────────── */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:10px 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{font-family:var(--f-display);font-weight:800;font-size:1.02rem;white-space:nowrap;display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)}
+.brand svg{flex:none}
+.topbar .sp{flex:1}
+.btn{font:600 .95rem var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:.45em .9em;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:.45em;text-decoration:none}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.small{font-size:.85rem;padding:.3em .7em}
+.btn[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.layout{display:grid;grid-template-columns:280px minmax(0,1fr)}
+.sidebar{position:sticky;top:57px;height:calc(100vh - 57px);overflow:auto;padding:18px 14px 40px 20px;border-right:1px solid var(--line);font-size:.92rem}
+.sidebar ol{list-style:none;margin:0;padding:0}
+.sidebar .u{margin-bottom:10px}
+.sidebar .u>a{display:flex;gap:8px;font-family:var(--f-display);font-weight:700;color:var(--ink);text-decoration:none;padding:4px 6px;border-radius:8px}
+.sidebar .u>a .n{color:var(--accent);min-width:1.4em}
+.sidebar .u ol a{display:block;color:var(--muted);text-decoration:none;padding:2px 6px 2px 2.3em;border-radius:6px;line-height:1.35}
+.sidebar a:hover,.sidebar a.on{background:var(--surface-2);color:var(--ink)}
+main{padding:24px clamp(16px,3vw,48px) 80px;min-width:0;overflow-x:hidden}
+
+/* ── diapositivas ─────────────────────────────── */
+.slide{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:clamp(20px,3vw,40px);margin:0 auto 22px;max-width:1180px;scroll-margin-top:72px;position:relative}
+.slide .kicker{font:700 .98em var(--f-display);letter-spacing:.07em;text-transform:uppercase;color:var(--accent);margin-bottom:.4em;display:flex;align-items:center;gap:.6em;flex-wrap:wrap}
+.slide .lead{font-size:1.12em;color:var(--muted);max-width:70ch}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:clamp(16px,3vw,36px);align-items:start}
+.cols.wide-l{grid-template-columns:1.35fr 1fr}
+.cols.wide-r{grid-template-columns:1fr 1.35fr}
+.cols3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.cols4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.stack{display:grid;gap:14px;min-width:0}
+.cols>*,.stack>*{min-width:0}
+.prose{max-width:72ch}
+.prose ul,.prose ol{padding-left:1.25em;margin:0 0 .8em}
+.prose li{margin:.25em 0}
+.card{border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;background:var(--surface)}
+.card h3,.card h4{margin-bottom:.35em}
+.card.tint{background:var(--surface-2);border-color:transparent}
+.callout{border-left:5px solid var(--indigo);background:var(--indigo-soft);border-radius:0 var(--r) var(--r) 0;padding:12px 16px;margin:.6em 0}
+.callout.warn{border-color:var(--warn);background:var(--warn-soft)}
+.callout.bad{border-color:var(--bad);background:var(--bad-soft)}
+.callout.ok{border-color:var(--ok);background:var(--ok-soft)}
+.callout.copper{border-color:var(--accent);background:var(--accent-soft)}
+.callout b:first-child{font-family:var(--f-display)}
+.callout p:last-child{margin-bottom:0}
+.pill{display:inline-block;padding:.08em .6em;border-radius:999px;font:700 .72rem var(--f-display);letter-spacing:.05em;text-transform:uppercase;vertical-align:middle}
+.pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.bad{background:var(--bad-soft);color:var(--bad)} .pill.warn{background:var(--warn-soft);color:var(--warn)} .pill.ind{background:var(--indigo-soft);color:var(--indigo)}
+.unit-cover{display:grid;grid-template-columns:auto 1fr;gap:clamp(16px,4vw,48px);align-items:center;background:linear-gradient(135deg,var(--surface) 55%,var(--accent-soft))}
+.unit-cover .num{font:800 clamp(5rem,12vw,9rem)/0.9 var(--f-display);color:var(--accent);letter-spacing:-.04em}
+.unit-cover h2{font-size:clamp(1.9rem,3.6vw,2.8rem)}
+.unit-cover ul{margin:.3em 0 0;padding-left:1.1em;color:var(--muted)}
+details{border:1px solid var(--line);border-radius:10px;padding:.5em .9em;margin:.5em 0;background:var(--surface)}
+details summary{cursor:pointer;font-weight:700;color:var(--indigo)}
+details[open] summary{margin-bottom:.4em}
+
+/* ── ejercicios ───────────────────────────────── */
+.ex h2{margin-bottom:.35em}
+.ex .sit{font-size:1.05em}
+.ex .goal{margin:0;padding-left:1.25em}
+.ex .goal li{margin:.25em 0}
+.cmds{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:.6em}
+.cmds>span{font:700 .75rem var(--f-display);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-right:2px}
+.cmds code{background:var(--indigo-soft);color:var(--indigo);font-weight:600}
+details.sol{border:2px solid var(--ok-soft);background:var(--surface);padding:.6em 1em;margin-top:1em}
+details.sol>summary{color:var(--ok);font-family:var(--f-display);font-size:1rem;list-style:none;display:flex;align-items:center;gap:.5em}
+details.sol>summary::-webkit-details-marker{display:none}
+details.sol>summary::before{content:"▸";transition:transform .15s}
+details.sol[open]>summary::before{transform:rotate(90deg)}
+details.sol>summary .hint{font:400 .85rem var(--f-body);color:var(--muted)}
+.steps-sol{counter-reset:st;display:grid;gap:10px}
+.steps-sol>h4{font:700 .95rem var(--f-display);margin:.6em 0 0;color:var(--ink)}
+.after{margin-top:.6em}
+
+/* código: comando / # comentario / │ salida */
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:var(--r);padding:14px 16px;overflow-x:auto;font:400 .86rem/1.55 var(--f-mono);margin:.5em 0;position:relative}
+pre .ln{display:block}
+pre .c{color:#8a93b8;font-style:italic}
+pre .g{color:#ff9e64;font-weight:600}
+pre .o{display:block;color:#a9b4d6;background:rgba(255,255,255,.04);border-left:3px solid #3c4a7a;padding-left:10px;margin-left:-6px}
+pre .o.cf{color:#ffb86b}
+pre .cf{color:#ffb86b;font-weight:600}
+pre .add{color:#9ece6a} pre .del{color:#ff7a90}
+pre.txt{background:var(--surface-2);color:var(--ink);border:1px solid var(--line)}
+pre.txt .cf{color:var(--bad)}
+.codewrap{position:relative}
+.codewrap .copy{position:absolute;top:8px;right:8px;z-index:2;background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.2)}
+.legend-code{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:.88rem;color:var(--muted);margin:.3em 0}
+.legend-code span{display:inline-flex;align-items:center;gap:6px}
+.legend-code i{display:inline-block;width:14px;height:14px;border-radius:3px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:.4em 0}
+.tabs button{font:600 .88rem var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--muted);padding:.3em .8em;border-radius:8px;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+
+/* portada */
+.hero{max-width:1180px;margin:0 auto 22px;border-radius:22px;padding:clamp(24px,5vw,56px);background:radial-gradient(1200px 400px at 100% 0%,rgba(229,141,82,.35),transparent 60%),linear-gradient(160deg,#0f1530,#1b2350 60%,#2a1d2a);color:#eef0fa;position:relative;overflow:hidden}
+.hero h1{font-size:clamp(2.1rem,4.8vw,3.7rem);font-weight:800;letter-spacing:-.02em;max-width:17ch}
+.hero .sub{font-size:1.2em;color:#c7cbe4;max-width:58ch}
+.hero .meta{font-size:.95rem;color:#aab0d6;margin-top:1.2em}
+.hero .btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:1.4em}
+.hero .btn{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.25)}
+.hero .btn.primary{background:var(--accent);border-color:var(--accent)}
+.hero canvas{position:absolute;right:-30px;top:-10px;width:min(540px,60%);height:auto;opacity:.5;pointer-events:none}
+.hero .inner{position:relative;z-index:1}
+.logos-main{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-top:1.4em}
+.logos-main .main{background:#fff;border-radius:12px;padding:10px 16px}
+.logos-main .main img{height:54px;width:auto}
+.ia-decl{display:flex;align-items:center;gap:14px;font-size:.85rem;line-height:1.4;border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--surface);max-width:1180px;margin:0 auto 22px}
+.ia-decl img{height:58px;width:auto;flex:none}
+.hero .ia-decl{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.2);color:#d5d9ee;margin:1.2em 0 0;max-width:720px}
+.units{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;margin-top:6px}
+.units a{display:block;text-decoration:none;color:var(--ink);border:1px solid var(--line);border-radius:var(--r);padding:14px;background:var(--surface)}
+.units a:hover{border-color:var(--accent)}
+.units b{display:block;font:800 1.6rem var(--f-display);color:var(--accent)}
+.units span{font-weight:700;font-family:var(--f-display)}
+.units small{display:block;color:var(--muted);margin-top:.2em}
+.exindex{columns:3 260px;column-gap:22px;font-size:.93rem}
+.exindex .grp{break-inside:avoid;margin-bottom:14px}
+.exindex h4{font:700 .82rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin:0 0 .3em}
+.exindex a{display:flex;gap:.5em;text-decoration:none;color:var(--ink);padding:1px 0;line-height:1.35}
+.exindex a b{color:var(--muted);min-width:1.8em;text-align:right;font-variant-numeric:tabular-nums}
+.exindex a:hover{color:var(--accent)}
+
+/* mapa y glosario */
+.cmap td:first-child{white-space:nowrap}
+.chip{display:inline-block;font:600 .78rem var(--f-mono);padding:.08em .5em;border-radius:6px;background:var(--surface-2);color:var(--ink);text-decoration:none;margin:1px 2px}
+.chip:hover{background:var(--accent);color:#fff}
+.gl-search{font:500 1rem var(--f-body);padding:.6em .9em;border:1px solid var(--line);border-radius:999px;width:min(420px,100%);background:var(--surface);color:var(--ink)}
+.gl{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;margin-top:12px}
+.gl .card b{font-family:var(--f-display)}
+.gl .card small{display:block;color:var(--accent);font-weight:700;font-size:.72rem;text-transform:uppercase;letter-spacing:.06em}
+footer.footer{max-width:1180px;margin:10px auto 0;color:var(--muted);font-size:.9rem;padding:10px 4px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line)}
+
+@media print{ .topbar,.sidebar,.pres-ui,.btn{display:none!important} .layout{display:block} .slide{break-inside:avoid;border:none} body{background:#fff} details{display:block} details>*{display:block} }
+
+/* ── modo presentación ─────────────────────────── */
+.pres-ui{display:none}
+body.present{overflow:hidden}
+html:has(body.present),body.present{height:100%}
+body.present .topbar,body.present .sidebar,body.present .footer{display:none}
+body.present .layout{display:block;height:100%}
+body.present main{padding:0;height:100%}
+body.present .slide,body.present .hero{display:none}
+body.present .slide.active,body.present .hero.active{display:flex;flex-direction:column;justify-content:safe center;max-width:none;width:100%;height:100%;margin:0;border-radius:0;border:none;overflow:auto;padding:clamp(24px,4vh,56px) clamp(28px,6vw,110px) 70px;font-size:clamp(16px,1.2vw,25px)}
+body.present .slide.active>*{width:100%;max-width:1500px;margin-left:auto;margin-right:auto;flex-shrink:0}
+body.present .slide.active h2{font-size:2em}
+body.present pre{font-size:.8em}
+body.present .hero.active h1{font-size:clamp(2.6rem,5.5vw,5rem)}
+body.present .pres-ui{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;align-items:center;gap:10px;padding:8px 14px;background:color-mix(in srgb,var(--bg) 85%,transparent);border-top:1px solid var(--line)}
+.pres-ui .prog{flex:1;height:5px;background:var(--surface-2);border-radius:5px;overflow:hidden}
+.pres-ui .prog i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+.pres-ui .count{font:600 .9rem var(--f-mono);min-width:5.5em;text-align:center}
+
+/* ── laboratorio (lab.js): un ejercicio por página + terminal simulada ── */
+.lab-open{margin-top:1em;border-color:var(--indigo);color:var(--indigo)}
+body.lab-on{overflow:hidden}
+.lab{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column}
+.lab[hidden]{display:none}
+.lab-top{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--surface)}
+.lab-title{font:600 1rem var(--f-display);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lab-top .sp{flex:1}
+.lab-body{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);min-height:0}
+.lab-ex{overflow:auto;padding:20px 24px 40px;border-right:1px solid var(--line)}
+.lab-ex .cols,.lab-ex .cols.wide-l,.lab-ex .cols.wide-r{grid-template-columns:1fr}
+.lab-ex h2{font-size:1.45rem}
+.lab-tw{display:flex;flex-direction:column;min-height:0;padding:12px;gap:8px;position:relative}
+.lab-note{font-size:.92rem;background:var(--accent-soft);border-left:4px solid var(--accent);border-radius:0 8px 8px 0;padding:8px 12px}
+.lab-note:empty{display:none}
+.lab-term{flex:1;min-height:0;overflow:auto;background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:12px 14px;font:400 .84rem/1.5 var(--f-mono);cursor:text}
+#labOut{white-space:pre-wrap;word-break:break-word}
+.lab-in{display:flex;align-items:baseline}
+.lab-in input{flex:1;background:transparent;border:0;color:inherit;font:inherit;outline:none;padding:0;min-width:4em}
+.lab-term .ps{color:#9ece6a} .lab-term .ps b{color:#7aa2f7;font-weight:400} .lab-term .br{color:#ff9e64}
+.lab-term .e,.lab-term .del,.lab-term .rd{color:#ff7a90} .lab-term .m{color:#8a93b8} .lab-term .y{color:#e0af68} .lab-term .dc,.lab-term .hk{color:#7dcfff}
+.lab-term .add,.lab-term .ok{color:#9ece6a} .lab-term .b{font-weight:600} .lab-term .gr{color:#bb9af7}
+.lab-ed{position:absolute;inset:12px;display:flex;flex-direction:column;gap:8px;background:var(--surface);border:2px solid var(--accent);border-radius:12px;padding:10px;z-index:2}
+.lab-ed[hidden]{display:none}
+.lab-ed textarea{flex:1;font:400 .9rem/1.5 var(--f-mono);background:var(--code-bg);color:var(--code-ink);border-radius:8px;border:0;padding:10px;resize:none}
+.lab-ed-h{display:flex;justify-content:space-between;gap:8px;font-size:.85rem;color:var(--muted);flex-wrap:wrap}
+.lab-ed-b{display:flex;gap:8px}
+.lab-res{margin-top:18px;border:2px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--surface)}
+.lab-res:empty{display:none}
+.lab-res.all{border-color:var(--ok)}
+.lab-res h3{margin:0 0 .5em} .lab-res h4{margin:1em 0 .3em}
+.lab-res .mut{color:var(--muted);font-size:.88rem;margin:0 0 .4em}
+.lab-chk{list-style:none;padding:0;margin:0;display:grid;gap:4px}
+.lab-chk li{display:flex;gap:.6em;align-items:baseline;padding:.35em .7em;border-radius:8px}
+.lab-chk li.ok{background:var(--ok-soft)} .lab-chk li.bad{background:var(--bad-soft)}
+.lab-chk li>span{font-weight:800} .lab-chk li.ok>span{color:var(--ok)} .lab-chk li.bad>span{color:var(--bad)}
+.lab-chk small{display:block;color:var(--muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.lab-cmds{display:flex;flex-wrap:wrap;gap:6px}
+.lab-cmds code{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:.15em .5em;white-space:normal}
+.lab-cmds code.ok{background:var(--ok-soft);border-color:var(--ok);color:var(--ok)}
+.lab-cmds code.err{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
+
+@media (max-width:980px){
+  .lab-body{grid-template-columns:1fr;grid-template-rows:minmax(0,40vh) minmax(0,1fr)}
+  .lab-ex{border-right:0;border-bottom:1px solid var(--line)}
+  .lab-top{flex-wrap:wrap}
+  .layout{grid-template-columns:1fr}
+  .sidebar{display:none}
+  .cols,.cols.wide-l,.cols.wide-r{grid-template-columns:1fr}
+  .cols4,.zones,.arrows,.simgrid{grid-template-columns:repeat(2,1fr)}
+  .cols3{grid-template-columns:1fr 1fr}
+  .unit-cover{grid-template-columns:1fr}
+}
+@media (max-width:520px){ .cols3,.cols4,.zones,.arrows,.simgrid{grid-template-columns:1fr} .topbar .hide-s{display:none} body{font-size:16px} .hero canvas{display:none} .brand{font-size:.95rem} }
+@media (prefers-reduced-motion:reduce){ *{transition:none!important;animation:none!important} }
+
+/* ── propios de la web de SSH ── */
+.hero canvas{opacity:.4}
+.prose li code,.callout code,.card code,.goal code,.lab-note code{white-space:normal}
+pre .g{color:#ff9e64;font-weight:600}
+.lab-term .ps.rm{color:#e0af68} .lab-term .ps.rm b{color:#e0af68}
+.widget{border:2px solid var(--indigo-soft);border-radius:16px;padding:16px;background:var(--surface);min-width:0}
+.widget .wt{font:800 .8rem var(--f-display);letter-spacing:.07em;text-transform:uppercase;color:var(--indigo);margin-bottom:.6em;display:flex;align-items:center;gap:.5em}
+.widget .wt::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--indigo)}
+.wrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:.5em 0}
+.wrow label{font:600 .85rem var(--f-body);display:flex;align-items:center;gap:6px}
+.wrow input,.wrow select{font:500 .9rem var(--f-mono);padding:.35em .5em;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);width:8.5em}
+.wrow input.s{width:5.5em}
+/* pintura DH */
+.paint{display:grid;grid-template-columns:1fr auto 1fr;gap:10px 14px;align-items:center;text-align:center;font-size:.92rem}
+.paint .who{font:800 .85rem var(--f-display);text-transform:uppercase;letter-spacing:.06em}
+.sw{width:64px;height:64px;border-radius:50%;margin:4px auto;border:3px solid var(--surface);box-shadow:0 0 0 1px var(--line);transition:background .4s,opacity .4s}
+.sw.hid{opacity:.12}
+.paint .mid{color:var(--muted);font-size:.82rem;max-width:150px}
+.paint .spy{border:2px dashed var(--bad);border-radius:12px;padding:6px 8px;color:var(--bad);font-size:.82rem}
+.picks{display:flex;gap:6px;justify-content:center;margin:.2em 0}
+.picks button{width:26px;height:26px;border-radius:50%;border:2px solid var(--surface);box-shadow:0 0 0 1px var(--line);cursor:pointer}
+.picks button[aria-pressed="true"]{box-shadow:0 0 0 3px var(--ink)}
+.stepcap{min-height:3.2em;margin-top:.6em;background:var(--surface-2);border-radius:10px;padding:.5em .8em;font-size:.95rem}
+/* DH numérico */
+.dhout{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:.6em}
+.dhout .card{font:500 .88rem/1.6 var(--f-mono)}
+.dhout .card b{font-family:var(--f-display)}
+.big-s{font:800 1.6rem var(--f-display);color:var(--ok)}
+.spylog{font:500 .82rem/1.5 var(--f-mono);background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:8px 10px;min-height:3.2em;margin-top:.5em;white-space:pre-wrap}
+/* secuencia de conexión */
+.seq{display:grid;gap:6px;font-size:.9rem}
+.seq .h{display:grid;grid-template-columns:110px 1fr 110px;font:800 .8rem var(--f-display);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);text-align:center}
+.seq .m{display:grid;grid-template-columns:110px 1fr 110px;align-items:center;opacity:.25;transition:opacity .3s}
+.seq .m.on{opacity:1}
+.seq .m .ar{position:relative;border-radius:8px;padding:.35em .7em;font-size:.88rem;border:2px solid var(--line);background:var(--surface)}
+.seq .m.r .ar::after,.seq .m.l .ar::before{font-weight:800;position:absolute;top:50%;transform:translateY(-50%)}
+.seq .m.r .ar::after{content:"→";right:-18px} .seq .m.l .ar::before{content:"←";left:-18px}
+.seq .m .ar.p1{border-color:var(--warn)} .seq .m .ar.p2{border-color:var(--accent)} .seq .m .ar.p3{border-color:var(--indigo)} .seq .m .ar.p4{border-color:var(--ok)}
+.seq .m .ar small{color:var(--muted);display:block}
+.seq .lock{font-size:.75rem;text-align:center}
+.phases{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:.6em}
+/* túneles */
+.tbuild svg{width:100%;max-height:52vh;height:auto;display:block;background:var(--surface-2);border-radius:12px}
+.tcmd{font:600 clamp(.9rem,1.6vw,1.15rem) var(--f-mono);background:var(--surface-2);border-radius:10px;padding:.55em .8em;margin:.5em 0;overflow-x:auto;white-space:nowrap}
+.tcmd .lo{color:var(--ok)} .tcmd .re{color:var(--indigo)} .tcmd .pr{color:var(--bad)}
+.tlegend{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:.9rem}
+/* rutas */
+.rtable td,.rtable th{font:500 .86rem var(--f-mono)}
+.rtable tr.hit td{background:var(--ok-soft);font-weight:700}
+.rtable tr.off td{text-decoration:line-through;color:var(--muted)}
+/* test */
+.quiz{display:grid;gap:12px}
+@media (min-width:1100px){ .quiz{grid-template-columns:1fr 1fr} }
+.quiz .q{border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--surface)}
+.quiz .q p{margin:0 0 .4em;font-weight:600}
+.quiz .q button{font:500 .9rem var(--f-body);border:1px solid var(--line);background:var(--surface-2);color:var(--ink);border-radius:8px;padding:.3em .7em;margin:2px 4px 2px 0;cursor:pointer}
+.quiz .q button.ok{background:var(--ok-soft);border-color:var(--ok);color:var(--ok);font-weight:700}
+.quiz .q button.no{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
+.quiz .q .fb{font-size:.88rem;color:var(--muted);margin-top:.3em;min-height:1.2em}
+.fmap{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.fmap h3{display:flex;align-items:center;gap:.5em}
+.fmap .card{margin-bottom:8px}
+.fmap .card code{font-weight:700}
+.fmap .card small{display:block;color:var(--muted)}
+@media (max-width:980px){ .paint{grid-template-columns:1fr} .dhout,.fmap,.tlegend{grid-template-columns:1fr} .seq .h,.seq .m{grid-template-columns:70px 1fr 70px} }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#inicio"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="var(--accent)"/><rect x="8" y="12" width="10" height="7" rx="1.5" fill="#fff"/><path d="M10 12v-2.2a3 3 0 0 1 6 0V12" stroke="#fff" stroke-width="2" fill="none"/></svg>SSH en la práctica</a>
+  <span class="sp"></span>
+  <button class="btn" id="solBtn" type="button" aria-pressed="false" title="Abrir o cerrar todas las soluciones">✓ <span class="hide-s">Soluciones</span></button>
+  <button class="btn" id="themeBtn" type="button" title="Cambiar tema claro/oscuro">◐ <span class="hide-s">Tema</span></button>
+  <button class="btn primary" id="presBtn" type="button" title="Tecla P">▶ <span class="hide-s">Modo presentación</span></button>
+</header>
+
+<div class="layout">
+<nav class="sidebar" id="toc" aria-label="Índice"></nav>
+<main id="main">
+
+<!-- ═════════════════════════════ PORTADA ═════════════════════════════ -->
+<section class="hero" id="inicio" data-title="Portada">
+  <canvas id="heroCanvas" width="540" height="520" aria-hidden="true"></canvas>
+  <div class="inner">
+    <p class="meta" style="margin:0 0 .6em">Administración de Sistemas Informáticos en Red · Servicios en Red e Internet</p>
+    <h1>SSH en la práctica: de novato a experto en conexiones seguras</h1>
+    <p class="sub">Cómo funciona por dentro (Diffie-Hellman, claves, known_hosts), cómo asegurar el servidor y cómo usarlo cada día: copiar archivos, montar carpetas, túneles, proxy SOCKS, saltos por un bastión, 2FA y VPN. Cada idea se practica en un <b>laboratorio con terminal simulada</b> que se corrige solo.</p>
+    <div class="btns">
+      <a class="btn primary" href="#como">Empezar</a>
+      <button class="btn" type="button" data-present>▶ Presentar desde aquí</button>
+      <a class="btn" href="#s6-1">Constructor de túneles</a>
+      <a class="btn" href="#indice-ej">Índice de ejercicios</a>
+    </div>
+    <div class="logos-main">
+      <div class="main"><img src="img/logo-sanluis.png" alt="Centro San Luis" width="500" height="110"></div>
+    </div>
+    <p class="meta">Centro San Luis · CFGS ASIR · curso 2026-27 · Profesor: Juan Carlos San Román</p>
+    <div class="ia-decl"><img src="img/ia-verde.png" alt="Semáforo de uso de IA: verde, permitido" width="149" height="200"><div><b>Declaración de uso de IA</b> · Guía de uso de la IA en el aula, Centro San Luis (nivel verde). Este material es una adaptación de los apuntes propios del profesorado ("Tutorial completo de SSH" I y II); se ha utilizado IA para la redacción de los ejercicios, el formateo, los esquemas interactivos y el simulador, con revisión y validación del profesorado.</div></div>
+  </div>
+</section>
+
+<section class="slide" id="indice" data-title="Hoja de ruta">
+  <span class="kicker">Contenido</span>
+  <h2>Hoja de ruta</h2>
+  <div class="units">
+    <a href="#u1"><b>1</b><span>Cómo funciona SSH</span><small>Diffie-Hellman, conexión paso a paso, ficheros</small></a>
+    <a href="#u2"><b>2</b><span>Primeros pasos</span><small>Shell remota, ejecución remota, known_hosts</small></a>
+    <a href="#u3"><b>3</b><span>Claves y cliente</span><small>ssh-keygen, ssh-copy-id, ~/.ssh/config, ssh-agent, AWS</small></a>
+    <a href="#u4"><b>4</b><span>Asegurar el servidor</span><small>sshd_config: root, contraseñas, puerto, usuarios</small></a>
+    <a href="#u5"><b>5</b><span>Archivos y aplicaciones</span><small>scp, sftp, rsync, sshfs, X11</small></a>
+    <a href="#u6"><b>6</b><span>Túneles</span><small>-L, -R, -D, tsocks, -J (bastión)</small></a>
+    <a href="#u7"><b>7</b><span>2FA y VPN</span><small>Google Authenticator, sshuttle, -w tun</small></a>
+    <a href="#u8"><b>8</b><span>Referencia</span><small>Chuleta, errores frecuentes, glosario</small></a>
+  </div>
+  <p style="margin-top:1em;color:var(--muted)">Modo presentación: <kbd>P</kbd> para entrar, <kbd>←</kbd> <kbd>→</kbd> para avanzar, <kbd>Esc</kbd> para salir, <kbd>F</kbd> pantalla completa. <kbd>S</kbd> abre o cierra la solución de la diapositiva actual.</p>
+</section>
+
+<section class="slide" id="indice-ej" data-title="Índice de ejercicios">
+  <span class="kicker">Ejercicios</span>
+  <h2>Índice de ejercicios</h2>
+  <p class="lead" style="margin-bottom:1em">Cada número enlaza con su diapositiva. Nivel: <span class="pill ok">básico</span> <span class="pill warn">medio</span> <span class="pill bad">avanzado</span></p>
+  <div class="exindex" id="exIndex"></div>
+</section>
+
+<section class="slide" id="como" data-title="Cómo trabajar los ejercicios">
+  <span class="kicker">Antes de empezar</span>
+  <h2>Cómo trabajar los ejercicios</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p>Todos siguen el mismo formato:</p>
+      <ol>
+        <li><b>Situación</b>: un caso real del aula o de AWS.</li>
+        <li><b>Tareas</b>: qué tienes que conseguir. Intenta resolverlo tú primero.</li>
+        <li><b>🧪 Laboratorio</b>: una terminal simulada con el escenario ya preparado. <b>Comprobar</b> te dice qué está bien y qué falta.</li>
+        <li><b>Solución</b> (desplegable): los comandos con un comentario breve y la salida que deberías ver.</li>
+      </ol>
+      <h3>Cómo leer los bloques de código</h3>
+      <div class="codewrap"><pre class="sh"><code># Esto es un comentario: explica el paso
+ssh alumno@192.168.8.105          # comando (lo que escribes)
+│ Welcome to Ubuntu 22.04.5 LTS
+│ (esto es la salida esperada; el botón Copiar no la copia)</code></pre></div>
+      <p style="font-size:.92em;color:var(--muted)">Las huellas (<code>SHA256:…</code>), los PID y los códigos 2FA cambian en cada equipo: usa los tuyos.</p>
+    </div>
+    <div class="stack">
+      <div class="widget"><div class="wt">Máquinas del laboratorio</div>
+        <div class="tw"><table>
+          <tr><th>Equipo</th><th>IP</th><th>Acceso</th></tr>
+          <tr><td><b>pc-aula</b> (tu PC)</td><td><code>192.168.8.230</code></td><td>usuario <code>alumno</code></td></tr>
+          <tr><td><b>server</b></td><td><code>192.168.8.105</code></td><td><code>alumno</code> / <code>alumno</code></td></tr>
+          <tr><td><b>bastion</b></td><td><code>192.168.8.110</code> y <code>10.10.0.1</code></td><td><code>student</code> / <code>student</code></td></tr>
+          <tr><td><b>interno</b></td><td><code>10.10.0.20</code> (red privada)</td><td><code>admin</code>, solo con clave</td></tr>
+          <tr><td><b>aws</b> (EC2)</td><td><code>54.234.203.133</code></td><td><code>ubuntu</code> + <code>labsuser.pem</code></td></tr>
+        </table></div>
+      </div>
+      <div class="callout copper"><b>En el aula real.</b> El cliente es Git Bash o WSL en Windows; el servidor, una VM Ubuntu 22.04 con <code>openssh-server</code>. Los comandos son los mismos que en el laboratorio.</div>
+      <div class="callout bad"><b>⚠️ Antes de tocar sshd_config</b> deja <b>otra sesión abierta</b> en el servidor. Si te equivocas, la usas para arreglarlo; si la cierras, te quedas fuera.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 1 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u1" data-title="Unidad 1 · Cómo funciona SSH" data-unit="1">
+  <div class="num">01</div>
+  <div>
+    <span class="kicker">Unidad 1</span>
+    <h2>Cómo funciona SSH por dentro</h2>
+    <p class="lead">Antes de teclear comandos: cómo dos máquinas que nunca se han visto acaban compartiendo un secreto por una red en la que cualquiera escucha.</p>
+    <ul><li>Qué es SSH y para qué sirve</li><li>Diffie-Hellman: la analogía de la pintura y el cálculo real</li><li>La conexión paso a paso: servidor, túnel y usuario</li><li>Los ficheros de SSH en el cliente y en el servidor</li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s1-1" data-title="¿Qué es SSH?">
+  <span class="kicker">1.1</span>
+  <h2>¿Qué es SSH?</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p><b>SSH</b> significa <b>S</b>ecure <b>SH</b>ell. Es un protocolo para crear una <b>conexión segura</b> entre dos ordenadores: funciona como un <b>túnel cifrado</b>, y todo lo que pasa por él es secreto e íntegro (nadie puede leerlo ni modificarlo sin que se note).</p>
+      <p>El servidor (<code>sshd</code>) escucha por defecto en el <b>puerto TCP 22</b>. Sustituyó a <code>telnet</code>, <code>rlogin</code> y <code>ftp</code>, que enviaban hasta las contraseñas en claro.</p>
+      <div class="tw"><table>
+        <tr><th>Uso</th><th>Herramienta</th><th>Unidad</th></tr>
+        <tr><td>Iniciar sesión remota (shell)</td><td><code>ssh</code></td><td><a href="#u2">2</a></td></tr>
+        <tr><td>Transferir archivos</td><td><code>scp</code>, <code>sftp</code>, <code>rsync</code>, <code>sshfs</code></td><td><a href="#u5">5</a></td></tr>
+        <tr><td>Asegurar otros servicios (tunneling)</td><td><code>ssh -L / -R / -D / -J</code></td><td><a href="#u6">6</a></td></tr>
+        <tr><td>Crear una VPN</td><td><code>sshuttle</code>, <code>ssh -w</code></td><td><a href="#u7">7</a></td></tr>
+      </table></div>
+    </div>
+    <div class="stack">
+      <div class="card ok"><h3>Confidencialidad</h3><p>Cifrado simétrico (AES-GCM, ChaCha20) con una clave que solo conocen los dos extremos.</p></div>
+      <div class="card ind"><h3>Autenticidad del servidor</h3><p>La <b>clave de host</b> demuestra que hablas con el servidor de verdad (<code>known_hosts</code>).</p></div>
+      <div class="card cop"><h3>Autenticidad del usuario</h3><p>Contraseña o, mejor, <b>clave pública</b> (<code>authorized_keys</code>). Opcional: 2FA.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s1-2" data-title="Diffie-Hellman: la pintura">
+  <span class="kicker">1.2 · Intercambio de claves Diffie-Hellman (I)</span>
+  <h2>El problema: acordar un secreto delante de todos</h2>
+  <div class="cols">
+    <div class="prose">
+      <p>El cifrado simétrico es rápido, pero <b>los dos extremos necesitan la misma clave</b>. ¿Cómo la acuerdan si la red es pública y un espía lo ve todo? <b>Diffie-Hellman</b> lo resuelve sin enviar nunca la clave.</p>
+      <h3>Analogía: mezclar pintura</h3>
+      <ol>
+        <li>Alice y Bob eligen un color <b>público</b> (amarillo).</li>
+        <li>Cada uno elige un color <b>secreto</b>: Alice rojo, Bob azul.</li>
+        <li>Alice mezcla amarillo + rojo y envía el <b>naranja</b>. Bob mezcla amarillo + azul y envía el <b>verde</b>.</li>
+        <li>El espía ve el naranja y el verde, pero <b>no puede separar</b> una mezcla.</li>
+        <li>Alice añade su rojo al verde de Bob; Bob añade su azul al naranja de Alice.</li>
+        <li>Los dos obtienen el <b>mismo color final</b>: esa es la clave simétrica.</li>
+      </ol>
+    </div>
+    <div class="widget" id="paintW"><div class="wt">Pruébalo: elige los secretos</div>
+      <div class="paint">
+        <div><div class="who">Alice</div><div class="picks" data-who="a" aria-label="Color secreto de Alice"></div><div class="sw" data-s="as" title="Secreto de Alice"></div><small>secreto</small></div>
+        <div class="mid"><div class="sw" data-s="pub" title="Color público"></div>público</div>
+        <div><div class="who">Bob</div><div class="picks" data-who="b" aria-label="Color secreto de Bob"></div><div class="sw" data-s="bs" title="Secreto de Bob"></div><small>secreto</small></div>
+        <div><div class="sw" data-s="am" title="Mezcla que envía Alice"></div><small>envía</small></div>
+        <div class="spy">👀 Espía<br>ve las dos mezclas</div>
+        <div><div class="sw" data-s="bm" title="Mezcla que envía Bob"></div><small>envía</small></div>
+        <div><div class="sw" data-s="af" title="Color final de Alice"></div><small>final de Alice</small></div>
+        <div class="mid">=</div>
+        <div><div class="sw" data-s="bf" title="Color final de Bob"></div><small>final de Bob</small></div>
+      </div>
+      <div class="wrow"><button class="btn small" type="button" id="paintPrev">← Paso</button><button class="btn small primary" type="button" id="paintNext">Siguiente paso →</button><span id="paintN" style="color:var(--muted)"></span></div>
+      <div class="stepcap" id="paintCap" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s1-3" data-title="Diffie-Hellman: el cálculo">
+  <span class="kicker">1.3 · Diffie-Hellman. Modelo matemático (II)</span>
+  <h2>Fácil en un sentido, muy difícil al revés</h2>
+  <div class="cols wide-r">
+    <div class="prose">
+      <p><b>Público:</b> un primo <b>p</b> y una base <b>g</b>. <b>Privado:</b> Alice elige <b>a</b>, Bob elige <b>b</b>.</p>
+      <ul>
+        <li>Alice envía <b>A = g<sup>a</sup> mod p</b>. Bob envía <b>B = g<sup>b</sup> mod p</b>.</li>
+        <li>Alice calcula <b>S = B<sup>a</sup> mod p</b>; Bob, <b>S = A<sup>b</sup> mod p</b>. Los dos dan <b>g<sup>ab</sup> mod p</b>.</li>
+      </ul>
+      <p><b>Lo fácil</b> (exponenciación): calcular 5<sup>15</sup> mod 23 es inmediato.<br><b>Lo difícil</b> (problema del logaritmo discreto, <b>PLD</b>): el espía ve A = 8, g = 5, p = 23 y tendría que encontrar <b>a</b> tal que 5<sup>a</sup> mod 23 = 8. Con primos de cientos de dígitos solo puede probar potencias una a una, como un ataque de fuerza bruta.</p>
+      <p style="font-size:.9em;color:var(--muted)">a, b: claves privadas · A, B: claves públicas · p, g: números auxiliares públicos · S: clave simétrica compartida. Los primos para DH clásico del servidor están en <code>/etc/ssh/moduli</code>; hoy SSH suele usar la versión con curvas elípticas (<code>curve25519</code>), con la misma idea.</p>
+      <div class="callout warn"><b>Ordenadores cuánticos.</b> El algoritmo de Shor resolvería el logaritmo discreto: amenaza sobre todo a la <b>parte asimétrica</b> (DH, RSA, curvas). El cifrado simétrico solo se debilita a la mitad (Grover): AES-256 sigue siendo seguro. Por eso OpenSSH 9.x ya negocia por defecto un intercambio híbrido post-cuántico (<code>sntrup761x25519</code> o <code>mlkem768x25519</code>).</div>
+    </div>
+    <div class="widget" id="dhW"><div class="wt">Calculadora Diffie-Hellman</div>
+      <div class="wrow"><label>p <input class="s" id="dhP" value="23" inputmode="numeric"></label><label>g <input class="s" id="dhG" value="5" inputmode="numeric"></label><label>a (Alice) <input class="s" id="dhA" value="6" inputmode="numeric"></label><label>b (Bob) <input class="s" id="dhB" value="15" inputmode="numeric"></label></div>
+      <div class="wrow"><button class="btn small" type="button" id="dhSmall">Ejemplo de clase (23, 5, 6, 15)</button><button class="btn small" type="button" id="dhBig">Primo grande (2³¹−1)</button></div>
+      <div class="dhout" id="dhOut"></div>
+      <div class="wrow"><button class="btn small primary" type="button" id="dhSpy">👀 El espía prueba por fuerza bruta</button></div>
+      <div class="spylog" id="dhLog" aria-live="polite">El espía conoce p, g y A. Pulsa para ver cuántos intentos necesita.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s1-4" data-title="Conexión paso a paso">
+  <span class="kicker">1.4 · SSH: conexión paso a paso</span>
+  <h2>Qué pasa cuando escribes <code>ssh usuario@servidor</code></h2>
+  <div class="cols wide-r">
+    <div class="prose">
+      <ol>
+        <li><b>Negociación.</b> Cliente y servidor intercambian la lista de algoritmos que soportan (intercambio de claves, clave de host, cifrado, MAC). Se elige el primero de la lista del cliente que también soporte el servidor.</li>
+        <li><b>Intercambio de claves (DH).</b> Cada uno envía su parte pública y calculan el mismo secreto.</li>
+        <li><b>Verificación del servidor.</b> El servidor envía su <b>clave pública de host</b> y <b>firma</b> el intercambio con su clave privada de host. El cliente busca esa clave en <code>~/.ssh/known_hosts</code>; si confía en ella, verifica la firma. A partir de aquí todo va <b>cifrado</b>.</li>
+        <li><b>Autenticación del usuario</b> (ya dentro del túnel): contraseña o clave pública. Con clave, el cliente <b>firma</b> con su clave privada un dato único de la sesión; el servidor lo <b>verifica</b> con la clave pública guardada en <code>~/.ssh/authorized_keys</code>.</li>
+      </ol>
+      <div class="callout"><b>Dos pares de claves distintos.</b> La <b>clave de host</b> prueba quién es el servidor (vive en <code>/etc/ssh/ssh_host_*</code>). La <b>clave de usuario</b> prueba quién eres tú (vive en tu <code>~/.ssh/id_*</code>). Ninguna clave privada viaja nunca por la red.</div>
+    </div>
+    <div class="widget"><div class="wt">Mensajes intercambiados</div>
+      <div class="phases" id="seqBtns">
+        <button class="btn small" type="button" data-p="1">1 · Negociación</button><button class="btn small" type="button" data-p="2">2 · DH</button><button class="btn small" type="button" data-p="3">3 · Servidor</button><button class="btn small" type="button" data-p="4">4 · Usuario</button><button class="btn small" type="button" data-p="9">Todo</button>
+      </div>
+      <div class="seq" id="seq">
+        <div class="h"><span>Cliente</span><span>red</span><span>Servidor</span></div>
+        <div class="m r" data-p="1"><span>💻</span><div class="ar p1">SSH-2.0-OpenSSH_9.6 <small>versión del protocolo (en claro)</small></div><span></span></div>
+        <div class="m l" data-p="1"><span></span><div class="ar p1">SSH-2.0-OpenSSH_8.9p1 Ubuntu</div><span>🖥️</span></div>
+        <div class="m r" data-p="1"><span></span><div class="ar p1">KEXINIT: curve25519-sha256, ssh-ed25519, chacha20-poly1305, aes256-gcm… <small>listas de algoritmos por orden de preferencia</small></div><span></span></div>
+        <div class="m r" data-p="2"><span></span><div class="ar p2">Mi parte pública DH (Q<sub>C</sub>)</div><span></span></div>
+        <div class="m l" data-p="2"><span></span><div class="ar p2">Mi parte pública DH (Q<sub>S</sub>) <small>los dos calculan ya el secreto K</small></div><span></span></div>
+        <div class="m l" data-p="3"><span></span><div class="ar p3">Clave pública de host + firma del intercambio <small>el cliente la busca en known_hosts y verifica la firma</small></div><span></span></div>
+        <div class="m r" data-p="3"><span>🔒</span><div class="ar p3">NEWKEYS <small>desde aquí todo va cifrado con claves derivadas de K</small></div><span>🔒</span></div>
+        <div class="m r" data-p="4"><span></span><div class="ar p4">Quiero entrar como alumno con esta clave pública</div><span></span></div>
+        <div class="m l" data-p="4"><span></span><div class="ar p4">Está en authorized_keys: demuéstralo</div><span></span></div>
+        <div class="m r" data-p="4"><span></span><div class="ar p4">Firma con mi clave privada del identificador de sesión</div><span></span></div>
+        <div class="m l" data-p="4"><span></span><div class="ar p4">Firma verificada: bienvenido 🐚</div><span></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s1-5" data-title="Ficheros de SSH">
+  <span class="kicker">1.5 · Ficheros principales de SSH</span>
+  <h2>Qué fichero hace qué, y dónde vive</h2>
+  <div class="fmap">
+    <div>
+      <h3><span class="pill ok">Cliente</span> tu PC</h3>
+      <div class="card"><code>~/.ssh/id_ed25519</code> · <span class="pill bad">privada</span><small>Tu identidad. Prueba quién eres. ¡Nunca se comparte! Permisos 600.</small></div>
+      <div class="card"><code>~/.ssh/id_ed25519.pub</code> · <span class="pill ok">pública</span><small>La copias en el <code>authorized_keys</code> de los servidores a los que quieres entrar.</small></div>
+      <div class="card"><code>~/.ssh/known_hosts</code><small>Confianza: "agenda" de claves de servidores conocidos. Protege contra Man-in-the-Middle.</small></div>
+      <div class="card"><code>~/.ssh/config</code><small>Atajos del cliente (<code>Host server_aula …</code>): IP, puerto, usuario y clave por conexión.</small></div>
+    </div>
+    <div>
+      <h3><span class="pill ind">Servidor</span> la máquina remota</h3>
+      <div class="card"><code>/etc/ssh/sshd_config</code><small>Configuración maestra del servicio: <code>Port</code>, <code>PermitRootLogin</code>, <code>PasswordAuthentication</code>…</small></div>
+      <div class="card"><code>~/.ssh/authorized_keys</code><small>Autorización: claves públicas que pueden entrar en <b>esta cuenta</b>. Una por línea.</small></div>
+      <div class="card"><code>/etc/ssh/ssh_host_ed25519_key(.pub)</code><small>Clave de host: la pública es la que acaba en el <code>known_hosts</code> de los clientes.</small></div>
+      <div class="card"><code>/etc/ssh/moduli</code><small>Números primos seguros para el intercambio Diffie-Hellman clásico.</small></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s1-6" data-title="Autoevaluación: conceptos">
+  <span class="kicker">1.6 · Autoevaluación</span>
+  <h2>¿Lo tienes claro?</h2>
+  <div class="quiz" id="quiz1"></div>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 2 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u2" data-title="Unidad 2 · Primeros pasos" data-unit="2">
+  <div class="num">02</div>
+  <div>
+    <span class="kicker">Unidad 2</span>
+    <h2>Primeros pasos: shell y comandos remotos</h2>
+    <p class="lead">Conectarte, saber dónde estás, ejecutar un comando sin abrir sesión y entender el aviso más famoso de SSH.</p>
+    <ul><li>Shell remota y ejecución remota</li><li>La primera conexión y <code>known_hosts</code></li><li>"REMOTE HOST IDENTIFICATION HAS CHANGED"</li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s2-0" data-title="Shell y ejecución remota">
+  <span class="kicker">2.0 · Prácticas 2 y 3</span>
+  <h2>Shell remota y ejecución remota</h2>
+  <div class="cols">
+    <div class="prose">
+      <div class="codewrap"><pre class="sh"><code># Shell remota: abre una terminal en el servidor
+ssh student@192.168.1.50
+ssh server_aula                    # con atajo (~/.ssh/config, unidad 3)
+exit                               # cierra la sesión y vuelves a tu PC
+
+# Ejecución remota: un solo comando, sin sesión interactiva
+ssh server_aula "df -h"
+ssh alumno@192.168.8.105 "ss -tulpn"
+
+# Opciones útiles
+ssh -p 2222 alumno@servidor        # otro puerto
+ssh -v alumno@servidor             # modo depuración: qué clave prueba, qué falla</code></pre></div>
+      <p>La ejecución remota es <b>perfecta para scripts</b>: la salida llega a tu PC y la puedes redirigir (<code>&gt; fichero</code>) o filtrar (<code>| grep</code>).</p>
+    </div>
+    <div class="stack">
+      <div class="callout"><b>¿Dónde estoy?</b> Mira el prompt: <code>alumno@pc-aula:~$</code> es tu PC; <code>alumno@server:~$</code> es el servidor. Ante la duda, <code>hostname</code>.</div>
+      <div class="callout copper"><b>La primera vez</b> SSH no conoce la clave del servidor y pregunta <i>Are you sure you want to continue connecting?</i> Lo correcto es comparar la huella con la que te dé el administrador (<code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> en el servidor). Al aceptar, se guarda en <code>known_hosts</code> y no vuelve a preguntar.</div>
+      <div class="callout bad"><b>Si un día la huella cambia</b>, SSH se niega a conectar: puede ser un ataque Man-in-the-Middle… o un servidor reinstalado. Nunca lo ignores sin saber cuál de las dos es.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-primera" data-title="Primera conexión" data-level="1">
+  <span class="kicker">2.1</span>
+  <h2>Primera conexión al servidor del aula</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Es tu primer día con el servidor del aula, <code>192.168.8.105</code>. Tienes usuario <code>alumno</code> y contraseña <code>alumno</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Conéctate por SSH y acepta la huella del servidor.</li>
+        <li>Comprueba que estás en el servidor (<code>hostname</code>, <code>whoami</code>).</li>
+        <li>Vuelve a tu PC y mira qué se ha guardado en <code>~/.ssh/known_hosts</code>.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ssh</code><code>hostname</code><code>whoami</code><code>exit</code><code>cat</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>La contraseña no se ve</b> al escribirla (ni asteriscos). Es normal en Linux.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh alumno@192.168.8.105
+│ The authenticity of host '192.168.8.105 (192.168.8.105)' can't be established.
+│ ED25519 key fingerprint is SHA256:Xb2…k8Q.
+│ Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+│ Warning: Permanently added '192.168.8.105' (ED25519) to the list of known hosts.
+│ alumno@192.168.8.105's password:
+│ Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 5.15.0-133-generic x86_64)
+hostname                           # ya en el servidor
+│ server
+whoami
+│ alumno
+exit                               # vuelves al PC
+│ logout
+│ Connection to 192.168.8.105 closed.
+cat ~/.ssh/known_hosts             # la clave de host del servidor
+│ 192.168.8.105 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI…</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-remoto" data-title="Ejecución remota" data-level="1">
+  <span class="kicker">2.2</span>
+  <h2>Ejecutar comandos en el servidor sin entrar</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Quieres revisar el disco y los puertos abiertos del servidor desde un script, sin abrir una sesión interactiva.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Muestra el espacio en disco del servidor (<code>df -h</code>) desde tu PC.</li>
+        <li>Muestra sus puertos a la escucha (<code>ss -tulpn</code>).</li>
+        <li>Guarda esa lista de puertos en <code>puertos.txt</code> <b>en tu PC</b>.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ssh host "comando"</code><code>&gt;</code></div>
+    </div>
+    <div class="stack"><div class="callout copper"><b>Comillas.</b> Con comillas, todo el comando viaja al servidor. La redirección <code>&gt; puertos.txt</code> queda <b>fuera</b> de las comillas: la hace tu shell local.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh alumno@192.168.8.105 "df -h"
+│ Filesystem      Size  Used Avail Use% Mounted on
+│ /dev/sda2        49G   12G   35G  26% /
+ssh alumno@192.168.8.105 "ss -tulpn"
+│ Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+│ tcp   LISTEN 0      128          0.0.0.0:22         0.0.0.0:*
+│ tcp   LISTEN 0      128        127.0.0.1:3306       0.0.0.0:*
+ssh alumno@192.168.8.105 "ss -tulpn" > puertos.txt   # la salida se guarda en tu PC
+cat puertos.txt</code></pre></div>
+<p class="real">Cada <code>ssh</code> pide la contraseña: en la unidad 3 lo arreglamos con claves.</p>
+  </details>
+</section>
+
+<section class="slide ex" id="e-hostkey" data-title="La clave del servidor ha cambiado" data-level="2">
+  <span class="kicker">2.3</span>
+  <h2>"REMOTE HOST IDENTIFICATION HAS CHANGED!"</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Ayer el profesor reinstaló el servidor <code>192.168.8.105</code>. Hoy, al conectarte, SSH muestra un aviso enorme y no te deja entrar.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Intenta conectarte y lee el aviso: ¿qué línea de <code>known_hosts</code> molesta?</li>
+        <li>Borra solo esa entrada con <code>ssh-keygen -R</code>.</li>
+        <li>Conéctate de nuevo y acepta la clave nueva.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ssh</code><code>ssh-keygen -R</code></div>
+    </div>
+    <div class="stack"><div class="callout bad"><b>Solo si sabes por qué ha cambiado.</b> Si nadie ha reinstalado el servidor, no borres nada: avisa, puede ser un ataque Man-in-the-Middle.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh alumno@192.168.8.105
+│ @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+│ @    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+│ @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+│ Offending ED25519 key in /home/alumno/.ssh/known_hosts:1
+│   remove with:
+│   ssh-keygen -f "/home/alumno/.ssh/known_hosts" -R "192.168.8.105"
+│ Host key verification failed.
+ssh-keygen -R 192.168.8.105        # borra solo la entrada de ese servidor
+│ # Host 192.168.8.105 found: line 1
+│ /home/alumno/.ssh/known_hosts updated.
+│ Original contents retained as /home/alumno/.ssh/known_hosts.old
+ssh alumno@192.168.8.105           # pregunta de nuevo: compara la huella y acepta
+│ Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+exit</code></pre></div>
+  </details>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 3 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u3" data-title="Unidad 3 · Claves y cliente" data-unit="3">
+  <div class="num">03</div>
+  <div>
+    <span class="kicker">Unidad 3</span>
+    <h2>Claves, atajos y agente</h2>
+    <p class="lead">Entrar sin contraseña, con un nombre corto y escribiendo la passphrase una sola vez. Es lo que hace cualquier administrador cada día.</p>
+    <ul><li><code>ssh-keygen</code> y <code>ssh-copy-id</code> (y la alternativa en Windows)</li><li><code>~/.ssh/config</code>: atajos</li><li><code>ssh-agent</code> y <code>ssh-add</code></li><li>Conectar a una EC2 de AWS con <code>labsuser.pem</code></li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s3-0" data-title="Gestión de claves">
+  <span class="kicker">3.0 · Gestión de claves</span>
+  <h2>Generar claves y copiarlas al servidor</h2>
+  <div class="cols">
+    <div class="prose">
+      <div class="codewrap"><pre class="sh"><code># Generar claves (en tu PC)
+ssh-keygen                          # sin -t: Ed25519 en distribuciones modernas
+ssh-keygen -t ed25519 -C "alumno@pc-aula"
+ssh-keygen -t rsa -b 4096           # crea id_rsa (privada) e id_rsa.pub (pública)
+
+# Copiar la pública al servidor (la añade a ~/.ssh/authorized_keys)
+ssh-copy-id student@192.168.1.50
+ssh-copy-id -i ~/.ssh/id_rsa.pub student@192.168.1.50   # una clave concreta
+
+# Windows (CMD): no hay ssh-copy-id
+type %USERPROFILE%\.ssh\id_ed25519.pub | ssh usuario@ip_servidor "mkdir -p ~/.ssh &amp;&amp; cat &gt;&gt; ~/.ssh/authorized_keys"</code></pre></div>
+      <p><b>Passphrase:</b> es opcional, pero protege la clave si alguien copia tu fichero privado. Con <code>ssh-agent</code> solo la escribes una vez por sesión.</p>
+    </div>
+    <div class="stack">
+      <div class="tw"><table>
+        <tr><th>Algoritmo</th><th>Cuándo</th></tr>
+        <tr><td><code>ed25519</code></td><td><span class="pill ok">recomendado</span> Clave corta, rápida y segura.</td></tr>
+        <tr><td><code>rsa -b 4096</code></td><td>Para sistemas antiguos que no admiten Ed25519.</td></tr>
+        <tr><td><code>ecdsa</code></td><td>Válido; Ed25519 es preferible.</td></tr>
+        <tr><td><code>dsa</code></td><td><span class="pill bad">obsoleto</span> Desactivado en OpenSSH moderno.</td></tr>
+      </table></div>
+      <div class="tw"><table>
+        <tr><th>Permisos que exige SSH</th><th></th></tr>
+        <tr><td><code>~/.ssh/</code></td><td><code>700</code> (drwx------)</td></tr>
+        <tr><td>Clave privada, <code>authorized_keys</code></td><td><code>600</code> (o <code>400</code>)</td></tr>
+        <tr><td>Clave pública, <code>known_hosts</code>, <code>config</code></td><td><code>644</code></td></tr>
+      </table></div>
+      <div class="callout bad"><b>Si la clave privada es legible por otros</b>, ssh la ignora: <i>UNPROTECTED PRIVATE KEY FILE</i>. Pasa siempre con el <code>.pem</code> que descargas de AWS: <code>chmod 400</code>.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-keygen" data-title="Generar un par de claves" data-level="1">
+  <span class="kicker">3.1</span>
+  <h2>Generar tu par de claves</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Tu PC aún no tiene claves SSH. Vas a crear una Ed25519 (la que usarás a diario) y una RSA de 4096 bits para un servidor antiguo.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Genera una clave Ed25519 con el comentario <code>alumno@pc-aula</code> (en el lab, sin passphrase: pulsa Intro).</li>
+        <li>Genera una clave RSA de 4096 bits.</li>
+        <li>Mira los permisos de <code>~/.ssh</code> y el contenido de la clave <b>pública</b>.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ssh-keygen -t</code><code>ls -l</code><code>cat</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>Fíjate</b> en la huella (<code>SHA256:…</code>) y el <i>randomart</i>: sirven para comparar claves de un vistazo.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh-keygen -t ed25519 -C "alumno@pc-aula"
+│ Generating public/private ed25519 key pair.
+│ Enter file in which to save the key (/home/alumno/.ssh/id_ed25519):    ← Intro
+│ Created directory '/home/alumno/.ssh'.
+│ Enter passphrase (empty for no passphrase):                             ← Intro (o una frase)
+│ Your identification has been saved in /home/alumno/.ssh/id_ed25519
+│ Your public key has been saved in /home/alumno/.ssh/id_ed25519.pub
+│ The key fingerprint is:
+│ SHA256:9qkE…Yt0 alumno@pc-aula
+ssh-keygen -t rsa -b 4096          # mismas preguntas; crea id_rsa e id_rsa.pub
+ls -l ~/.ssh
+│ -rw------- 1 alumno alumno   411 Nov 19 09:12 id_ed25519
+│ -rw-r--r-- 1 alumno alumno    96 Nov 19 09:12 id_ed25519.pub
+│ -rw------- 1 alumno alumno  3381 Nov 19 09:13 id_rsa
+│ -rw-r--r-- 1 alumno alumno   740 Nov 19 09:13 id_rsa.pub
+cat ~/.ssh/id_ed25519.pub          # esta es la que se comparte
+│ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… alumno@pc-aula</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-copyid" data-title="ssh-copy-id" data-level="1">
+  <span class="kicker">3.2</span>
+  <h2>Entrar sin contraseña con <code>ssh-copy-id</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Ya tienes tu par Ed25519. Cansado de teclear la contraseña, quieres que el servidor te reconozca por tu clave.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Copia tu clave pública al servidor (pedirá la contraseña <b>una última vez</b>).</li>
+        <li>Conéctate: ya no debe pedir contraseña.</li>
+        <li>Dentro del servidor, mira <code>~/.ssh/authorized_keys</code>.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ssh-copy-id</code><code>ssh</code><code>cat</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>Compara</b> la línea de <code>authorized_keys</code> con tu <code>id_ed25519.pub</code>: son idénticas.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh-copy-id alumno@192.168.8.105
+│ /usr/bin/ssh-copy-id: INFO: Source of key(s) to be installed: "/home/alumno/.ssh/id_ed25519.pub"
+│ /usr/bin/ssh-copy-id: INFO: 1 key(s) remain to be installed -- if you are prompted now it is to install the new keys
+│ alumno@192.168.8.105's password:
+│ Number of key(s) added: 1
+ssh alumno@192.168.8.105           # sin contraseña
+cat ~/.ssh/authorized_keys         # en el servidor
+│ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… alumno@pc-aula
+exit</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-copy-win" data-title="Copiar la clave sin ssh-copy-id" data-level="2">
+  <span class="kicker">3.3</span>
+  <h2>Copiar la clave sin <code>ssh-copy-id</code> (Windows)</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> En Windows (CMD o PowerShell) no existe <code>ssh-copy-id</code>. Hay que enviar la clave pública por una tubería y que el servidor la añada a <code>authorized_keys</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Envía tu <code>id_ed25519.pub</code> por una tubería a <code>ssh</code>, que cree <code>~/.ssh</code> si no existe y añada la clave con <code>&gt;&gt;</code>.</li>
+        <li>Comprueba que ya entras sin contraseña ejecutando <code>hostname</code> en remoto.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>type</code><code>cat</code><code>|</code><code>ssh</code></div>
+    </div>
+    <div class="stack"><div class="callout bad"><b>Usa <code>&gt;&gt;</code>, no <code>&gt;</code>.</b> Con un solo <code>&gt;</code> borrarías las claves que ya había en <code>authorized_keys</code>.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="tabs" data-tabgroup><button type="button" data-tab="cmd" aria-selected="true">CMD</button><button type="button" data-tab="ps" aria-selected="false">PowerShell</button><button type="button" data-tab="bash" aria-selected="false">Git Bash / Linux (lab)</button></div>
+<div data-pane="cmd"><div class="codewrap"><pre class="sh"><code>type %USERPROFILE%\.ssh\id_ed25519.pub | ssh alumno@192.168.8.105 "mkdir -p ~/.ssh &amp;&amp; cat &gt;&gt; ~/.ssh/authorized_keys"
+ssh alumno@192.168.8.105 "hostname"</code></pre></div></div>
+<div data-pane="ps" hidden><div class="codewrap"><pre class="sh"><code>Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | ssh alumno@192.168.8.105 "mkdir -p ~/.ssh &amp;&amp; cat &gt;&gt; ~/.ssh/authorized_keys"
+ssh alumno@192.168.8.105 "hostname"</code></pre></div></div>
+<div data-pane="bash" hidden><div class="codewrap"><pre class="sh"><code>cat ~/.ssh/id_ed25519.pub | ssh alumno@192.168.8.105 "mkdir -p ~/.ssh &amp;&amp; cat &gt;&gt; ~/.ssh/authorized_keys"
+│ alumno@192.168.8.105's password:
+ssh alumno@192.168.8.105 "hostname"   # ya sin contraseña
+│ server</code></pre></div></div>
+<p class="real">El <code>~</code> va entre comillas: lo interpreta el <b>servidor</b> (su home), no tu PC.</p>
+  </details>
+</section>
+
+<section class="slide" id="s3-1" data-title="~/.ssh/config">
+  <span class="kicker">3.4 · Configurando tu cliente</span>
+  <h2>Atajos con <code>~/.ssh/config</code></h2>
+  <div class="cols">
+    <div class="prose">
+      <p>Archivo <code>~/.ssh/config</code> en tu máquina <b>cliente</b>. Cada bloque <code>Host</code> es un atajo:</p>
+      <pre class="txt"><code>Host server_aula
+    HostName 192.168.1.50
+    User student
+    Port 2222
+    IdentityFile ~/.ssh/id_aula</code></pre>
+      <p><b>Antes:</b> <code>ssh -p 2222 -i ~/.ssh/id_aula student@192.168.1.50</code><br><b>Ahora:</b> <code>ssh server_aula</code> (y también <code>scp</code>, <code>sftp</code>, <code>rsync</code>, <code>sshfs</code>…)</p>
+    </div>
+    <div class="stack">
+      <div class="callout"><b>En Windows</b> la ruta de la clave puede escribirse así: <code>IdentityFile /c/users/alumno/.ssh/id_ed25519</code> (Git Bash) o <code>~/.ssh/id_ed25519</code>.</div>
+      <div class="callout copper"><b>Primer valor gana.</b> Si un mismo parámetro aparece en dos bloques que coinciden, ssh usa el primero. Pon los <code>Host</code> concretos arriba y <code>Host *</code> al final.</div>
+      <pre class="txt"><code># Opciones útiles
+ProxyJump bastion        # saltar por un bastión (unidad 6)
+ForwardAgent yes         # reenviar el agente (con cuidado)
+ServerAliveInterval 60   # evita que se corte por inactividad</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-config" data-title="Crear un atajo en ~/.ssh/config" data-level="1">
+  <span class="kicker">3.5</span>
+  <h2>Crear el atajo <code>server_aula</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Tu clave ya está autorizada en <code>192.168.8.105</code>. Quieres escribir solo <code>ssh server_aula</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Crea <code>~/.ssh/config</code> con el bloque <code>Host server_aula</code> (HostName, User <code>alumno</code>, Port 22, IdentityFile <code>~/.ssh/id_ed25519</code>).</li>
+        <li>Entra con <code>ssh server_aula</code> y sal.</li>
+        <li>Ejecuta <code>hostname</code> en remoto usando el atajo.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>nano ~/.ssh/config</code><code>ssh server_aula</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>En el laboratorio</b> <code>nano</code> abre un editor: escribe y pulsa <kbd>Ctrl</kbd>+<kbd>S</kbd>. También vale <code>cat &gt; ~/.ssh/config &lt;&lt; EOF</code>.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>nano ~/.ssh/config                 # escribe el bloque y guarda</code></pre></div>
+<pre class="txt"><code>Host server_aula
+    HostName 192.168.8.105
+    User alumno
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519</code></pre>
+<div class="codewrap"><pre class="sh"><code>ssh server_aula
+│ Welcome to Ubuntu 22.04.5 LTS
+exit
+ssh server_aula "hostname"
+│ server</code></pre></div>
+  </details>
+</section>
+
+<section class="slide" id="s3-2" data-title="ssh-agent">
+  <span class="kicker">3.6 · Práctica 1: ssh-agent</span>
+  <h2><code>ssh-agent</code>: la passphrase una sola vez</h2>
+  <div class="cols wide-r">
+    <div class="prose">
+      <p><b>Problema:</b> si tu clave tiene passphrase, te la pide <b>cada vez</b>. <b>Solución:</b> <code>ssh-agent</code> guarda la clave descifrada en memoria durante la sesión.</p>
+      <div class="codewrap"><pre class="sh"><code>eval $(ssh-agent -s)               # 1. iniciar el agente (Linux / Git Bash)
+ssh-add ~/.ssh/id_ed25519          # 2. añadir la clave: passphrase UNA vez
+ssh-add %USERPROFILE%\.ssh\id_ed25519   # en Windows CMD</code></pre></div>
+      <div class="callout"><b>¿Por qué <code>eval</code>?</b> <code>ssh-agent -s</code> solo <i>imprime</i> las variables <code>SSH_AUTH_SOCK</code> y <code>SSH_AGENT_PID</code>; <code>eval</code> las carga en tu terminal para que <code>ssh</code> sepa dónde está el agente.</div>
+    </div>
+    <div class="tw"><table class="cmd">
+      <tr><th>Tarea</th><th>Plataforma</th><th>Comando</th></tr>
+      <tr><td>Iniciar agente (sesión)</td><td>Linux / macOS / Git Bash</td><td><code>eval $(ssh-agent -s)</code></td></tr>
+      <tr><td>Iniciar agente (servicio)</td><td>Windows (CMD, admin)</td><td><code>net start ssh-agent</code></td></tr>
+      <tr><td>Añadir clave</td><td>Todas</td><td><code>ssh-add [ruta/clave]</code></td></tr>
+      <tr><td>Listar claves</td><td>Todas</td><td><code>ssh-add -l</code></td></tr>
+      <tr><td>Quitar una clave</td><td>Todas</td><td><code>ssh-add -d [ruta/clave]</code></td></tr>
+      <tr><td>Quitar todas</td><td>Todas</td><td><code>ssh-add -D</code></td></tr>
+      <tr><td>Reenvío de agente</td><td>Todas</td><td><code>ssh -A servidor</code></td></tr>
+      <tr><td>Terminar agente</td><td>Linux / Git Bash</td><td><code>ssh-agent -k</code></td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-agent" data-title="Usar ssh-agent" data-level="2">
+  <span class="kicker">3.7</span>
+  <h2>Clave con passphrase + <code>ssh-agent</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Tu clave <code>id_ed25519</code> tiene la passphrase <code>clave-secreta</code>. Vas a lanzar muchos comandos remotos y no quieres escribirla cada vez.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>(Opcional) Lanza <code>ssh server_aula "hostname"</code> y fíjate en que pide la passphrase.</li>
+        <li>Inicia el agente y añade tu clave.</li>
+        <li>Lista las claves cargadas.</li>
+        <li>Vuelve a ejecutar el comando remoto: ya no pregunta nada.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>eval $(ssh-agent -s)</code><code>ssh-add</code><code>ssh-add -l</code></div>
+    </div>
+    <div class="stack"><div class="callout warn"><b>Reenvío de agente (<code>ssh -A</code>)</b>: el servidor puede usar tus claves para saltar a otro equipo. Úsalo solo en servidores de confianza: el root de ese servidor también podría usarlas mientras estés conectado. Para saltar, mejor <code>-J</code> (unidad 6).</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh server_aula "hostname"         # sin agente: pide la passphrase
+│ Enter passphrase for key '/home/alumno/.ssh/id_ed25519':
+│ server
+eval $(ssh-agent -s)
+│ Agent pid 2431
+ssh-add ~/.ssh/id_ed25519
+│ Enter passphrase for /home/alumno/.ssh/id_ed25519:
+│ Identity added: /home/alumno/.ssh/id_ed25519 (alumno@pc-aula)
+ssh-add -l
+│ 256 SHA256:9qkE…Yt0 alumno@pc-aula (ED25519)
+ssh server_aula "hostname"         # ya no pregunta
+│ server</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-aws" data-title="Conectar a AWS con labsuser.pem" data-level="2">
+  <span class="kicker">3.8</span>
+  <h2>Conectar a una EC2 de AWS con <code>labsuser.pem</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> En AWS Academy has lanzado una instancia Ubuntu con IP pública <code>54.234.203.133</code> y has descargado la clave <code>labsuser.pem</code> en <code>~/Descargas</code>. El usuario de las AMI de Ubuntu es <code>ubuntu</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Mueve la clave a <code>~/.ssh</code> (créala si no existe) y dale permisos <code>400</code>.</li>
+        <li>Añade el atajo <code>Host aws</code> a <code>~/.ssh/config</code>.</li>
+        <li>Entra con <code>ssh aws</code> y comprueba el nombre de la máquina.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>mkdir -p</code><code>mv</code><code>chmod 400</code><code>ssh aws</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>Prueba primero sin <code>chmod</code></b>: <code>ssh -i ~/Descargas/labsuser.pem ubuntu@54.234.203.133</code>. Verás el error de permisos más típico de AWS.</div>
+      <div class="callout copper"><b>En AWS no hay contraseña</b>: las imágenes de Ubuntu traen <code>PasswordAuthentication no</code> en <code>/etc/ssh/sshd_config.d/60-cloudimg-settings.conf</code>.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>mkdir -p ~/.ssh
+mv ~/Descargas/labsuser.pem ~/.ssh/
+chmod 400 ~/.ssh/labsuser.pem      # sin esto: UNPROTECTED PRIVATE KEY FILE
+nano ~/.ssh/config                 # añade el bloque</code></pre></div>
+<pre class="txt"><code>Host aws
+    HostName 54.234.203.133
+    User ubuntu
+    Port 22
+    IdentityFile ~/.ssh/labsuser.pem</code></pre>
+<div class="codewrap"><pre class="sh"><code>ssh aws
+│ Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+│ Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-1021-aws x86_64)
+hostname
+│ ip-172-31-20-10
+exit</code></pre></div>
+<p class="real">Cada vez que reinicias el laboratorio de AWS la IP pública cambia: actualiza <code>HostName</code> (y acepta la huella nueva).</p>
+  </details>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 4 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u4" data-title="Unidad 4 · Asegurar el servidor" data-unit="4">
+  <div class="num">04</div>
+  <div>
+    <span class="kicker">Unidad 4</span>
+    <h2>Asegurar el servidor: <code>sshd_config</code></h2>
+    <p class="lead">Un servidor SSH con IP pública recibe miles de intentos de contraseña al día. Unas pocas líneas de configuración los dejan sin efecto.</p>
+    <ul><li>Cómo se lee y se aplica <code>sshd_config</code></li><li>Root sin acceso y solo claves</li><li>Puerto, usuarios permitidos e intentos</li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s4-0" data-title="Cómo funciona sshd_config">
+  <span class="kicker">4.0 · Acceso por password y sshd_config</span>
+  <h2>Editar, validar, reiniciar (y no quedarse fuera)</h2>
+  <div class="cols">
+    <div class="prose">
+      <p>El servidor se configura en <code>/etc/ssh/sshd_config</code>. El acceso por contraseña lo controlan:</p>
+      <pre class="txt"><code>PasswordAuthentication yes
+KbdInteractiveAuthentication yes</code></pre>
+      <div class="codewrap"><pre class="sh"><code>sudo nano /etc/ssh/sshd_config     # 1. editar
+sudo sshd -t                       # 2. validar: si no dice nada, está bien
+sudo systemctl restart ssh         # 3. aplicar (en Ubuntu el servicio es "ssh"; "sshd" es un alias)
+sudo sshd -T | grep -i password    # ver la configuración efectiva</code></pre></div>
+    </div>
+    <div class="stack">
+      <div class="callout copper"><b>En sshd_config gana el PRIMER valor.</b> Ubuntu trae <code>KbdInteractiveAuthentication no</code> sin comentar; si añades <code>… yes</code> al final del fichero, no hace nada. Cambia la línea existente. Por lo mismo, los ficheros de <code>Include /etc/ssh/sshd_config.d/*.conf</code> (al principio) mandan sobre lo que escribas después.</div>
+      <div class="callout warn"><b>Con <code>UsePAM yes</code></b>, <code>KbdInteractiveAuthentication yes</code> también permite entrar con contraseña aunque pongas <code>PasswordAuthentication no</code>. Para "solo claves", las dos en <code>no</code>.</div>
+      <div class="callout"><b>Ubuntu 24.04</b> arranca sshd por socket: tras cambiar <code>Port</code> haz <code>sudo systemctl daemon-reload</code> y <code>sudo systemctl restart ssh.socket</code>.</div>
+      <div class="callout bad"><b>Reiniciar sshd no corta las sesiones abiertas.</b> Por eso: deja una sesión abierta, reinicia y prueba a entrar desde <b>otra</b> terminal antes de cerrar la primera.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s4-1" data-title="Directivas de seguridad">
+  <span class="kicker">4.1 · Asegurando el servidor (partes 1 y 2)</span>
+  <h2>Las directivas que más importan</h2>
+  <div class="tw"><table>
+    <tr><th>Directiva</th><th>Valor recomendado</th><th>Para qué</th></tr>
+    <tr><td><code>PermitRootLogin</code></td><td><code>no</code></td><td><b>¡La más importante!</b> Entra como usuario normal y usa <code>sudo</code>. (Por defecto <code>prohibit-password</code>: root solo con clave.)</td></tr>
+    <tr><td><code>PasswordAuthentication</code></td><td><code>no</code></td><td>Fuerza el uso de claves. Antes, comprueba que <code>PubkeyAuthentication yes</code> y que tu clave funciona.</td></tr>
+    <tr><td><code>Port</code></td><td><code>2222</code></td><td>Reduce el ruido de ataques automáticos al 22. No es seguridad real, solo menos registros.</td></tr>
+    <tr><td><code>AllowUsers</code></td><td><code>profesor juan maria</code></td><td>Solo estos usuarios pueden entrar. ¡Incluye el tuyo!</td></tr>
+    <tr><td><code>DenyUsers</code></td><td><code>apache mysql</code></td><td>Bloquea cuentas de servicio. También existen <code>AllowGroups</code> / <code>DenyGroups</code>.</td></tr>
+    <tr><td><code>MaxAuthTries</code></td><td><code>3</code></td><td>Intentos de autenticación por conexión.</td></tr>
+    <tr><td><code>LoginGraceTime</code></td><td><code>30s</code></td><td>Tiempo para autenticarse antes de cortar.</td></tr>
+    <tr><td><code>X11Forwarding</code>, <code>AllowTcpForwarding</code></td><td><code>no</code> si no se usan</td><td>Menos funciones = menos superficie de ataque.</td></tr>
+  </table></div>
+</section>
+
+<section class="slide ex" id="e-root" data-title="Sin root y solo con claves" data-level="2">
+  <span class="kicker">4.2</span>
+  <h2>Sin root y solo con claves</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Vas a exponer el servidor a Internet. Quieres que root no pueda entrar por SSH y que nadie entre con contraseña. Tu clave ya funciona con <code>server_aula</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Entra al servidor y edita <code>/etc/ssh/sshd_config</code>: <code>PermitRootLogin no</code> y <code>PasswordAuthentication no</code>.</li>
+        <li>Valida la configuración y reinicia el servicio.</li>
+        <li>Desde tu PC comprueba que <code>ssh root@192.168.8.105</code> y el acceso sin clave (<code>-o PubkeyAuthentication=no</code>) son rechazados.</li>
+        <li>Comprueba que con tu clave sigues entrando.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo nano</code><code>sudo sshd -t</code><code>sudo systemctl restart ssh</code><code>ssh -o</code></div>
+    </div>
+    <div class="stack"><div class="callout bad"><b>Orden correcto:</b> primero comprueba que entras con clave; después desactiva las contraseñas. Al revés, te quedas fuera.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh server_aula
+sudo nano /etc/ssh/sshd_config     # descomenta y cambia estas dos líneas</code></pre></div>
+<pre class="txt"><code>PermitRootLogin no
+PasswordAuthentication no</code></pre>
+<div class="codewrap"><pre class="sh"><code># alternativa sin editor
+sudo sed -i 's/^#PermitRootLogin prohibit-password/PermitRootLogin no/' /etc/ssh/sshd_config
+sudo sed -i 's/^#PasswordAuthentication yes/PasswordAuthentication no/' /etc/ssh/sshd_config
+sudo sshd -t                       # sin salida = correcto
+sudo systemctl restart ssh
+exit
+ssh root@192.168.8.105             # rechazado
+│ root@192.168.8.105: Permission denied (publickey).
+ssh -o PubkeyAuthentication=no alumno@192.168.8.105   # sin clave: rechazado
+│ alumno@192.168.8.105: Permission denied (publickey).
+ssh server_aula "hostname"         # con clave: entra
+│ server</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-puerto" data-title="Puerto, usuarios e intentos" data-level="2">
+  <span class="kicker">4.3</span>
+  <h2>Cambiar el puerto y limitar usuarios e intentos</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Los logs del servidor se llenan de intentos de bots contra el puerto 22. Decides mover SSH al 2222 y restringir quién puede entrar.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>En el servidor: <code>Port 2222</code>, <code>MaxAuthTries 3</code>, <code>LoginGraceTime 30s</code>, <code>AllowUsers alumno profesor</code> y <code>DenyUsers apache mysql</code>.</li>
+        <li>Valida, reinicia y comprueba con <code>ss -tln</code> que escucha en 2222.</li>
+        <li>En tu PC, actualiza el atajo <code>server_aula</code> con <code>Port 2222</code> y vuelve a entrar.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo nano</code><code>sudo sshd -t</code><code>ss -tln</code><code>nano ~/.ssh/config</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>Fíjate en known_hosts:</b> con otro puerto SSH guarda la entrada como <code>[192.168.8.105]:2222</code>, así que vuelve a preguntar por la huella.</div>
+      <div class="callout warn"><b>En una VM de la nube</b> abre también el 2222 en el firewall (Security Group de AWS, <code>ufw allow 2222/tcp</code>) <b>antes</b> de reiniciar.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh server_aula
+sudo nano /etc/ssh/sshd_config     # añade (o cambia) estas líneas</code></pre></div>
+<pre class="txt"><code>Port 2222
+MaxAuthTries 3
+LoginGraceTime 30s
+AllowUsers alumno profesor
+DenyUsers apache mysql</code></pre>
+<div class="codewrap"><pre class="sh"><code>sudo sshd -t
+sudo systemctl restart ssh
+ss -tln
+│ tcp   LISTEN 0      128          0.0.0.0:2222       0.0.0.0:*
+exit
+ssh server_aula                    # todavía en el 22: falla
+│ ssh: connect to host 192.168.8.105 port 22: Connection refused
+nano ~/.ssh/config                 # en Host server_aula: Port 2222
+ssh server_aula
+│ The authenticity of host '[192.168.8.105]:2222 ([192.168.8.105]:2222)' can't be established.
+│ Are you sure you want to continue connecting (yes/no/[fingerprint])? yes</code></pre></div>
+  </details>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 5 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u5" data-title="Unidad 5 · Archivos y aplicaciones" data-unit="5">
+  <div class="num">05</div>
+  <div>
+    <span class="kicker">Unidad 5</span>
+    <h2>Archivos y aplicaciones por SSH</h2>
+    <p class="lead">El mismo túnel cifrado sirve para copiar, sincronizar, montar carpetas y hasta ver ventanas de programas remotos.</p>
+    <ul><li><code>scp</code> y <code>sftp</code></li><li><code>rsync</code>: solo los cambios</li><li><code>sshfs</code>: la carpeta remota como si fuera un USB (en WSL)</li><li>X11 forwarding: apps gráficas</li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s5-0" data-title="scp, sftp, rsync, sshfs">
+  <span class="kicker">5.0 · Prácticas 4 a 7</span>
+  <h2>¿Qué herramienta uso para mover archivos?</h2>
+  <div class="tw"><table>
+    <tr><th>Herramienta</th><th>Cuándo</th><th>Ejemplo</th></tr>
+    <tr><td><code>scp</code></td><td>Copia puntual de un archivo o carpeta (<code>-r</code>).</td><td><code>scp mi_archivo.txt server_aula:/home/student/</code><br><code>scp server_aula:/var/log/syslog .</code> (el <code>.</code> es "aquí")<br><code>scp -r mi_carpeta/ server_aula:/home/student/proyectos/</code></td></tr>
+    <tr><td><code>sftp</code></td><td>Sesión interactiva tipo FTP, pero segura: explorar y subir/bajar.</td><td><code>sftp server_aula</code> → <code>put</code>, <code>get</code>, <code>ls</code>, <code>lls</code>, <code>cd</code>, <code>lcd</code>, <code>quit</code></td></tr>
+    <tr><td><code>rsync</code></td><td>Copias repetidas y backups: solo transfiere los <b>cambios</b>.</td><td><code>rsync -avz --delete /ruta/local/ server_aula:/ruta/remota/</code></td></tr>
+    <tr><td><code>sshfs</code></td><td>Trabajar con los archivos remotos desde tus programas locales.</td><td><code>sshfs server_aula:/home/student/documentos ~/servidor_aula</code></td></tr>
+  </table></div>
+  <div class="cols3" style="margin-top:14px">
+    <div class="card"><h3>rsync: opciones</h3><p><code>-a</code> archivo (conserva permisos, fechas, recursivo) · <code>-v</code> detalle · <code>-z</code> comprime · <code>--delete</code> borra en destino lo que no está en origen · <code>-n</code> simulación.</p></div>
+    <div class="card warn"><h3>La barra final importa</h3><p><code>rsync -a web/ dest/</code> copia el <b>contenido</b> de web. <code>rsync -a web dest/</code> crea <code>dest/web/</code>. Con <code>--delete</code>, equivocarse borra cosas.</p></div>
+    <div class="card"><h3>scp hoy</h3><p>Desde OpenSSH 9, <code>scp</code> usa el protocolo SFTP por debajo. La sintaxis no cambia.</p></div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-scp" data-title="Copiar con scp" data-level="1">
+  <span class="kicker">5.1</span>
+  <h2>Subir, bajar y copiar carpetas con <code>scp</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Estás en <code>~/practicas</code>. Tienes que subir un fichero de configuración, revisar el <code>syslog</code> del servidor en tu PC y publicar la carpeta <code>web</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Sube <code>config.txt</code> al home del servidor.</li>
+        <li>Descarga <code>/var/log/syslog</code> del servidor a la carpeta actual.</li>
+        <li>Copia la carpeta <code>web</code> (con sus subcarpetas) dentro de <code>~/proyectos/</code> del servidor.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>scp</code><code>scp -r</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>Regla:</b> <code>scp ORIGEN DESTINO</code>. Lo remoto se escribe <code>equipo:ruta</code>; sin los dos puntos, scp crea un fichero local llamado así.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>scp config.txt server_aula:/home/alumno/
+│ config.txt                               100%   29    20.6KB/s   00:00
+scp server_aula:/var/log/syslog .
+│ syslog                                   100%  171    23.4KB/s   00:00
+scp -r web server_aula:/home/alumno/proyectos/
+│ index.html                               100%   16    20.3KB/s   00:00
+│ estilo.css                               100%   16    20.3KB/s   00:00
+ssh server_aula "ls -R proyectos"  # comprobar</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-sftp" data-title="Sesión sftp" data-level="1">
+  <span class="kicker">5.2</span>
+  <h2>Entregar y recoger archivos con <code>sftp</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Tienes que dejar <code>informe.pdf</code> en una carpeta <code>entregas</code> del servidor y recoger <code>notas.txt</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Abre una sesión <code>sftp</code> y lista los archivos remotos y los locales.</li>
+        <li>Crea <code>entregas</code> en el servidor, entra y sube <code>informe.pdf</code>.</li>
+        <li>Vuelve al home remoto, descarga <code>notas.txt</code> y sal.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sftp</code><code>ls</code><code>lls</code><code>mkdir</code><code>cd</code><code>put</code><code>get</code><code>quit</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>La "l" es de local:</b> <code>ls</code>/<code>cd</code> actúan en el servidor; <code>lls</code>/<code>lcd</code> en tu PC.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>sftp server_aula
+│ Connected to server_aula.
+ls                                 # remoto
+│ notas.txt
+lls                                # local
+│ informe.pdf
+mkdir entregas
+cd entregas
+put informe.pdf
+│ Uploading informe.pdf to /home/alumno/entregas/informe.pdf
+cd ..
+get notas.txt
+│ Fetching /home/alumno/notas.txt to notas.txt
+quit</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-rsync" data-title="Backup con rsync" data-level="2">
+  <span class="kicker">5.3</span>
+  <h2>Backup incremental con <code>rsync</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Haces copia de <code>~/web/</code> en <code>~/backup/web/</code> del servidor. Allí hay una versión antigua y un <code>viejo.html</code> que ya borraste en tu PC.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Sincroniza para que el servidor quede <b>idéntico</b> a tu carpeta (incluido borrar lo que sobra).</li>
+        <li>Cambia un fichero en tu PC y sincroniza otra vez: fíjate en que solo envía ese.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>rsync -avz --delete</code><code>rsync -n</code></div>
+    </div>
+    <div class="stack"><div class="callout warn"><b>Con <code>--delete</code></b>, prueba primero con <code>-n</code> (simulación): te dice qué borraría sin borrar nada.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>rsync -avzn --delete ~/web/ server_aula:/home/alumno/backup/web/   # simulación
+rsync -avz --delete ~/web/ server_aula:/home/alumno/backup/web/
+│ sending incremental file list
+│ deleting viejo.html
+│ contacto.html
+│ index.html
+│ sent 158 bytes  received 40 bytes  99.00 bytes/sec
+echo "&lt;p&gt;nuevo&lt;/p&gt;" &gt;&gt; ~/web/contacto.html
+rsync -avz --delete ~/web/ server_aula:/home/alumno/backup/web/
+│ sending incremental file list
+│ contacto.html                    # solo lo que ha cambiado</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-sshfs" data-title="Montar con sshfs (WSL)" data-level="2">
+  <span class="kicker">5.4</span>
+  <h2>Montar el servidor como una carpeta con <code>sshfs</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Quieres editar los archivos del servidor con tus programas locales. En Windows no existe <code>sshfs</code>, así que trabajas en <b>WSL</b> (Ubuntu), en su sistema de archivos Linux (<code>/home/alumno</code>, no <code>/mnt/c</code>).</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Instala <code>sshfs</code> y crea la carpeta <code>~/server-home</code>.</li>
+        <li>Monta en ella el home del servidor y lista su contenido.</li>
+        <li>Crea <code>desde-pc.txt</code> dentro de la carpeta montada y comprueba en el servidor que existe.</li>
+        <li>Desmonta.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo apt install sshfs</code><code>mkdir -p</code><code>sshfs</code><code>fusermount3 -u</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>WSL tiene su propio <code>~/.ssh</code></b>, distinto del de Windows: genera ahí claves nuevas (<code>ssh-keygen</code>, <code>ssh-copy-id</code>) y crea su <code>~/.ssh/config</code>. En el laboratorio ya están hechos.</div>
+      <div class="callout copper"><b>Prompt corto (opcional):</b> <code>export PS1='$ '</code>. Para volver al estándar: <code>export PS1='\u@\h:\w\$ '</code>.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>wsl                                # desde Windows: entrar en Ubuntu
+cd ~                               # sistema de archivos Linux de WSL
+sudo apt update &amp;&amp; sudo apt install sshfs
+mkdir -p ~/server-home
+sshfs server_aula:/home/alumno ~/server-home
+ls ~/server-home                   # ves los archivos del servidor
+echo "hola desde el PC" &gt; ~/server-home/desde-pc.txt
+ssh server_aula "cat desde-pc.txt" # existe en el servidor
+│ hola desde el PC
+fusermount3 -u ~/server-home       # desmontar</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-x11" data-title="X11 forwarding" data-level="1">
+  <span class="kicker">5.5 · Práctica 8</span>
+  <h2>Ver la ventana de una app del servidor (X11)</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Necesitas usar <code>gedit</code>, instalado en el servidor, pero quieres ver su ventana en tu escritorio.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Comprueba que el servidor tiene <code>X11Forwarding yes</code>.</li>
+        <li>Conéctate con <code>-X</code> y mira la variable <code>DISPLAY</code>.</li>
+        <li>Lanza <code>gedit</code>. (Prueba antes sin <code>-X</code> para ver el error.)</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>grep</code><code>ssh -X</code><code>echo $DISPLAY</code><code>gedit</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>En tu PC hace falta un servidor gráfico:</b> Linux con escritorio, WSLg (Windows 11) o VcXsrv/Xming en Windows 10.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh server_aula "grep X11Forwarding /etc/ssh/sshd_config"
+│ X11Forwarding yes
+ssh -X server_aula
+echo $DISPLAY                      # SSH crea una pantalla virtual
+│ localhost:10.0
+gedit                              # la ventana aparece en tu escritorio
+exit</code></pre></div>
+  </details>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 6 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u6" data-title="Unidad 6 · Túneles" data-unit="6">
+  <div class="num">06</div>
+  <div>
+    <span class="kicker">Unidad 6 · Tutorial II</span>
+    <h2>Domina el pivoting: túneles SSH</h2>
+    <p class="lead">Llevar el tráfico de cualquier programa por dentro de SSH: llegar a servicios que solo escuchan en localhost, publicar tu portátil o salir a Internet desde otra máquina.</p>
+    <ul><li>Requisitos del servidor y opciones <code>-N -f</code></li><li>Túnel local <code>-L</code> e inverso <code>-R</code> (constructor interactivo)</li><li>Proxy SOCKS <code>-D</code> y <code>tsocks</code></li><li>Jump host <code>-J</code></li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s6-0" data-title="Requisitos de los túneles">
+  <span class="kicker">6.0 · Tunneling: requisitos del servidor</span>
+  <h2>Lo que tiene que permitir el servidor</h2>
+  <div class="cols">
+    <div class="prose">
+      <p>Para que los túneles (<code>-L</code>, <code>-R</code>, <code>-D</code>) funcionen, <code>/etc/ssh/sshd_config</code> debe permitirlos:</p>
+      <ol>
+        <li><b>Interruptor general:</b> <code>AllowTcpForwarding yes</code>. Es el on/off de todos los túneles. Suele estar en <code>yes</code> por defecto, pero compruébalo.</li>
+        <li><b>Puertas de enlace:</b> <code>GatewayPorts yes</code>. Es <b>crítico para el túnel inverso</b> <code>-R</code>: permite que el puerto abierto en el servidor escuche en <code>0.0.0.0</code> (todas las interfaces) en lugar de solo en <code>localhost</code>.</li>
+      </ol>
+      <div class="codewrap"><pre class="sh"><code>sudo sshd -T | grep -Ei "allowtcpforwarding|gatewayports"
+│ allowtcpforwarding yes
+│ gatewayports no</code></pre></div>
+    </div>
+    <div class="stack">
+      <div class="tw"><table>
+        <tr><th>Opción del cliente</th><th>Qué hace</th></tr>
+        <tr><td><code>-N</code></td><td>No abre shell: solo el túnel.</td></tr>
+        <tr><td><code>-f</code></td><td>Pasa a segundo plano tras autenticarse (te devuelve la terminal).</td></tr>
+        <tr><td><code>-L</code> / <code>-R</code> / <code>-D</code></td><td>Túnel local / inverso / proxy SOCKS.</td></tr>
+        <tr><td><code>-J</code></td><td>Salto por un bastión.</td></tr>
+      </table></div>
+      <div class="callout copper"><b>Sin <code>-N -f</code></b>, <code>ssh -L …</code> abre además una shell en el servidor y el túnel dura lo que dure esa sesión: tendrías que probar desde <b>otra terminal</b>.</div>
+      <div class="callout"><b>Cerrar un túnel en segundo plano:</b> <code>pkill -f "ssh -L 8080"</code> (o <code>ps aux | grep ssh</code> y <code>kill PID</code>).</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s6-1" data-title="Constructor de túneles">
+  <span class="kicker">6.1 · Túnel local (-L) e inverso (-R)</span>
+  <h2>Constructor de túneles: quién escucha y a dónde va</h2>
+  <div class="widget tbuild" id="tunW"><div class="wt">Elige un caso y cambia los valores</div>
+    <div class="phases" id="tunBtns">
+      <button class="btn small" type="button" data-k="L">-L local</button>
+      <button class="btn small" type="button" data-k="LB">-L por un bastión</button>
+      <button class="btn small" type="button" data-k="R">-R inverso</button>
+      <button class="btn small" type="button" data-k="RS">-R a otro equipo</button>
+      <button class="btn small" type="button" data-k="D">-D proxy SOCKS</button>
+    </div>
+    <div class="wrow" id="tunIn"></div>
+    <div class="tcmd" id="tunCmd"></div>
+    <div class="stack">
+      <div class="tlegend" id="tunLeg"></div>
+      <svg id="tunSvg" viewBox="0 0 760 300" role="img" aria-label="Esquema del túnel"></svg>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-tunel-l" data-title="Túnel local a MySQL" data-level="2">
+  <span class="kicker">6.2 · Tunneling 1</span>
+  <h2>Túnel local (<code>-L</code>) a la base de datos del servidor</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> MySQL del servidor solo escucha en <code>localhost:3306</code> (bien hecho: no está expuesto). Tú quieres usar tu cliente de base de datos desde el PC.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Comprueba que desde tu PC el 3306 del servidor no es accesible.</li>
+        <li>Abre un túnel: el puerto <code>8080</code> de tu PC → <code>localhost:3306</code> del servidor (en segundo plano).</li>
+        <li>Comprueba que tu PC escucha en el 8080 y conéctate con <code>mysql -h 127.0.0.1 -P 8080</code>.</li>
+        <li>Cierra el túnel.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>nc -vz</code><code>ssh -L -N -f</code><code>ss -tln</code><code>mysql</code><code>pkill -f</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>"localhost" en <code>-L 8080:localhost:3306</code></b> lo interpreta el <b>servidor</b>: es él quien abre la conexión final.</div>
+      <div class="callout warn"><b><code>mysql -h localhost</code> no usa TCP</b> sino el socket Unix local, e ignora <code>-P</code>. Escribe <code>-h 127.0.0.1</code>.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>nc -vz 192.168.8.105 3306          # MySQL no está expuesto a la red
+│ nc: connect to 192.168.8.105 port 3306 (tcp) failed: Connection refused
+ssh -L 8080:localhost:3306 -N -f server_aula
+ss -tln                            # tu PC escucha en el 8080
+│ tcp   LISTEN 0      128        127.0.0.1:8080       0.0.0.0:*
+mysql -h 127.0.0.1 -P 8080 -u alumno -p
+│ Welcome to the MySQL monitor.  Commands end with ; or \g.
+pkill -f "ssh -L 8080"             # cerrar el túnel</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-tunel-r" data-title="Túnel inverso para una demo" data-level="3">
+  <span class="kicker">6.3 · Tunneling 2</span>
+  <h2>Túnel inverso (<code>-R</code>): enseñar la web de tu portátil</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Tu portátil sirve una demo en <code>localhost:80</code>, pero está detrás de un firewall. Quieres que un compañero la vea en <code>http://192.168.8.105:9090</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Abre <code>-R 9090:localhost:80</code> contra el servidor y prueba <code>curl 192.168.8.105:9090</code> desde la red: ¿funciona?</li>
+        <li>Comprueba que <b>dentro</b> del servidor (<code>curl localhost:9090</code>) sí funciona. ¿Por qué?</li>
+        <li>Activa <code>GatewayPorts yes</code> en el servidor, reinicia y <b>vuelve a crear</b> el túnel.</li>
+        <li>Ahora sí: <code>curl 192.168.8.105:9090</code> muestra tu demo.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ssh -R -N -f</code><code>curl</code><code>sudo nano</code><code>sudo systemctl restart ssh</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>En el laboratorio</b> tu PC hace de compañero: <code>curl 192.168.8.105:9090</code> entra por la red, igual que lo haría otro equipo del aula.</div>
+      <div class="callout warn"><b>Exponer un puerto a todo el mundo</b> tiene riesgos: ciérralo al acabar (<code>pkill -f "ssh -R 9090"</code>).</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh -R 9090:localhost:80 -N -f server_aula
+curl 192.168.8.105:9090            # desde la red: no llega
+│ curl: (7) Failed to connect to 192.168.8.105 port 9090 after 0 ms: Connection refused
+ssh server_aula "curl -s localhost:9090"   # dentro del servidor: sí
+│ &lt;h1&gt;Demo del portátil de alumno&lt;/h1&gt;
+# Motivo: con GatewayPorts no, el 9090 solo escucha en 127.0.0.1 del servidor
+pkill -f "ssh -R 9090"
+ssh server_aula
+sudo nano /etc/ssh/sshd_config     # GatewayPorts yes
+sudo systemctl restart ssh
+exit
+ssh -R 9090:localhost:80 -N -f server_aula   # el túnel se crea con la config nueva
+curl 192.168.8.105:9090
+│ &lt;h1&gt;Demo del portátil de alumno&lt;/h1&gt;</code></pre></div>
+<p class="real">En el diagrama del constructor (caso <b>-R inverso</b>) se ve el <code>0.0.0.0:9090</code> en el gateway.</p>
+  </details>
+</section>
+
+<section class="slide ex" id="e-bastion" data-title="Túnel local por un bastión" data-level="2">
+  <span class="kicker">6.4</span>
+  <h2>Llegar a la intranet a través de un bastión</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> La intranet está en <code>10.10.0.20:80</code>, en una red privada. Solo el <code>bastion</code> (<code>192.168.8.110</code>, usuario <code>student</code>) tiene una pata en esa red.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Comprueba que desde tu PC no llegas a <code>10.10.0.20</code>.</li>
+        <li>Abre un túnel local: el <code>8081</code> de tu PC → <code>10.10.0.20:80</code>, pasando por el bastión.</li>
+        <li>Abre la intranet con <code>curl localhost:8081</code>.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>curl</code><code>ssh -L -N -f</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>Ahora el destino no es "localhost"</b>: es una IP que el bastión sí alcanza. Mira el caso <b>-L por un bastión</b> del constructor.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>curl 10.10.0.20                    # desde tu PC no hay ruta
+│ curl: (28) Failed to connect to 10.10.0.20 port 80 after 130001 ms: Connection timed out
+ssh -L 8081:10.10.0.20:80 -N -f student@bastion
+│ Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+│ student@192.168.8.110's password:
+curl localhost:8081
+│ &lt;h1&gt;Intranet · servidor interno (10.10.0.20)&lt;/h1&gt;</code></pre></div>
+  </details>
+</section>
+
+<section class="slide" id="s6-2" data-title="Proxy SOCKS y tsocks">
+  <span class="kicker">6.5 · Tunneling 3 y 4</span>
+  <h2>Proxy SOCKS (<code>-D</code>): la "VPN del pobre"</h2>
+  <div class="cols">
+    <div class="prose">
+      <p><b>Objetivo:</b> crear un proxy. Todo el tráfico de tu navegador sale a Internet <b>desde la IP del servidor</b>.</p>
+      <div class="codewrap"><pre class="sh"><code>ssh -D 1080 -N -f server_aula      # proxy SOCKS en localhost:1080
+curl --socks5-hostname localhost:1080 ifconfig.me   # probar desde la terminal
+pkill -f "ssh -D 1080"             # eliminar el proxy</code></pre></div>
+      <p><b>Navegador:</b> Configuración de red → Proxy manual → <b>SOCKS v5</b>, host <code>localhost</code>, puerto <code>1080</code>. En Firefox marca "DNS a través del proxy".</p>
+    </div>
+    <div class="stack">
+      <div class="callout copper"><b>Problema:</b> muchas apps de terminal (<code>curl</code> sin opciones, <code>apt</code>, <code>nc</code>, <code>mysql</code>) no tienen opción de proxy. <b>Solución:</b> <code>tsocks</code> "envuelve" el comando y lo obliga a usar el proxy. Sirve para cualquier protocolo TCP.</div>
+      <pre class="txt"><code># /etc/tsocks.conf
+local = 192.168.8.0/255.255.255.0   # red local: no va por el proxy
+server = 127.0.0.1                  # dónde está el proxy SOCKS
+server_type = 5                     # SOCKS 5
+server_port = 1080                  # puerto del ssh -D</code></pre>
+      <div class="callout"><b>Alternativa moderna:</b> <code>proxychains4</code> (paquete <code>proxychains4</code>), con la misma idea: <code>proxychains4 curl ifconfig.me</code>.</div>
+      <div class="callout"><b>Si el servidor está en tu misma red</b>, sale con la misma IP pública que tú: para demostrar que el tráfico pasa por él, captura en el servidor con <code>sudo tcpdump -i any port 80 -n</code>.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-socks" data-title="Proxy SOCKS con AWS" data-level="2">
+  <span class="kicker">6.6</span>
+  <h2>Navegar desde Virginia con un proxy SOCKS</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Quieres comprobar cómo ve tu web un usuario de EE. UU. Tienes una EC2 en Virginia con el atajo <code>aws</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Mira tu IP pública actual (<code>curl ifconfig.me</code>).</li>
+        <li>Abre un proxy SOCKS en el 1080 a través de <code>aws</code>.</li>
+        <li>Repite la consulta por el proxy y mira también <code>ipinfo.io</code> (ciudad, país).</li>
+        <li>Elimina el proxy.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>curl</code><code>ssh -D -N -f</code><code>curl --socks5-hostname</code><code>pkill -f</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>En el navegador</b> el resultado es el mismo: configura SOCKS5 <code>localhost:1080</code> y visita <code>ifconfig.me</code>.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>curl ifconfig.me
+│ 83.45.120.17                     # la IP del instituto
+ssh -D 1080 -N -f aws
+curl --socks5-hostname localhost:1080 ifconfig.me
+│ 54.234.203.133                   # la IP de la EC2
+curl --socks5-hostname localhost:1080 ipinfo.io
+│ "city": "Ashburn", "region": "Virginia", "org": "AS14618 Amazon.com, Inc."
+pkill -f "ssh -D 1080"</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-tsocks" data-title="tsocks: apps sin proxy" data-level="3">
+  <span class="kicker">6.7 · Práctica con AWS</span>
+  <h2><code>tsocks</code>: llegar a una instancia privada de AWS</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> En la VPC de AWS hay otra instancia, <code>172.31.26.156</code>, sin IP pública. Quieres comprobar desde tu PC que su puerto 22 está abierto, usando la EC2 pública como trampolín.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Instala <code>tsocks</code> y configura <code>/etc/tsocks.conf</code> (red local 192.168.8.0/24, servidor 127.0.0.1, SOCKS 5, puerto 1080).</li>
+        <li>Abre el proxy <code>-D 1080</code> contra <code>aws</code>.</li>
+        <li><code>tsocks curl ifconfig.me</code> debe mostrar la IP de AWS.</li>
+        <li>Compara <code>nc -vz 172.31.26.156 22</code> con y sin <code>tsocks</code>.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo apt install tsocks</code><code>sudo nano /etc/tsocks.conf</code><code>tsocks</code><code>nc -vz</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>Es pivoting:</b> el escaneo lo hace la EC2 desde dentro de la VPC. Solo contra máquinas tuyas o con permiso.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>sudo apt install tsocks
+sudo nano /etc/tsocks.conf         # deja estas cuatro líneas</code></pre></div>
+<pre class="txt"><code>local = 192.168.8.0/255.255.255.0
+server = 127.0.0.1
+server_type = 5
+server_port = 1080</code></pre>
+<div class="codewrap"><pre class="sh"><code>ssh -D 1080 -N -f aws
+tsocks curl ifconfig.me
+│ 54.234.203.133
+nc -vz -w 3 172.31.26.156 22       # desde tu PC: no hay ruta
+│ nc: connect to 172.31.26.156 port 22 (tcp) failed: Connection timed out
+tsocks nc -vz 172.31.26.156 22     # a través de la EC2
+│ Connection to 172.31.26.156 22 port [tcp/ssh] succeeded!</code></pre></div>
+  </details>
+</section>
+
+<section class="slide" id="s6-3" data-title="Jump host (-J)">
+  <span class="kicker">6.8 · Tunneling 5</span>
+  <h2>Jump host (<code>-J</code>): entrar en un servidor interno</h2>
+  <div class="cols">
+    <div class="prose">
+      <p><b>Objetivo:</b> conectarte a un <code>servidor_interno</code> que solo es accesible a través de un <code>jump_host</code> (bastión).</p>
+      <div class="codewrap"><pre class="sh"><code>ssh -J student@jump_host admin@servidor_interno
+ssh -J student@bastion admin@interno         # en el laboratorio</code></pre></div>
+      <p>O, de forma permanente, en <code>~/.ssh/config</code>:</p>
+      <pre class="txt"><code>Host bastion
+    User student
+
+Host interno
+    HostName 10.10.0.20
+    User admin
+    ProxyJump bastion</code></pre>
+    </div>
+    <div class="stack">
+      <div class="callout ok"><b>Por qué es mejor que entrar en el bastión y desde allí hacer ssh:</b> con <code>-J</code> el bastión solo reenvía bytes cifrados. Tu clave privada <b>no sale de tu PC</b> y no tienes que copiarla al bastión ni reenviar el agente.</div>
+      <div class="callout"><b>Dos autenticaciones:</b> una en el bastión y otra en el interno, las dos con tus claves y tu <code>known_hosts</code>.</div>
+      <div class="callout copper"><b>También vale para scp, rsync, sftp:</b> <code>scp -J student@bastion fichero admin@interno:</code> o, con el config, <code>scp fichero interno:</code>.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-jump" data-title="Saltar por el bastión" data-level="2">
+  <span class="kicker">6.9</span>
+  <h2>Entrar en <code>interno</code> saltando por el bastión</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> El servidor <code>interno</code> (10.10.0.20) solo acepta conexiones desde el bastión. El administrador ya autorizó tu clave en <code>student@bastion</code> y en <code>admin@interno</code>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Intenta <code>ssh admin@interno</code> directamente: ¿qué pasa?</li>
+        <li>Entra con <code>-J</code> y comprueba el <code>hostname</code>.</li>
+        <li>Crea los atajos <code>bastion</code> e <code>interno</code> (con <code>ProxyJump</code>) y ejecuta <code>ssh interno "hostname"</code>.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ssh -J</code><code>ProxyJump</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>known_hosts</b> preguntará por las dos huellas: la del bastión y la del interno.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh admin@interno                  # directo: no hay ruta
+│ ssh: connect to host interno port 22: Connection timed out
+ssh -J student@bastion admin@interno
+│ The authenticity of host 'bastion (192.168.8.110)' can't be established.  → yes
+│ The authenticity of host 'interno (10.10.0.20)' can't be established.     → yes
+hostname
+│ interno
+exit
+nano ~/.ssh/config                 # añade Host bastion e Host interno (ProxyJump bastion)
+ssh interno "hostname"
+│ interno</code></pre></div>
+  </details>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 7 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u7" data-title="Unidad 7 · 2FA y VPN" data-unit="7">
+  <div class="num">07</div>
+  <div>
+    <span class="kicker">Unidad 7</span>
+    <h2>Doble factor y VPN con SSH</h2>
+    <p class="lead">Una capa más de seguridad para entrar y dos formas de llevar todo tu tráfico por SSH: la fácil y la "de verdad".</p>
+    <ul><li>2FA con Google Authenticator (PAM)</li><li><code>sshuttle</code>: VPN sin root en el servidor</li><li><code>ssh -w</code>: VPN de nivel 3 con interfaces tun y rutas</li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s7-0" data-title="2FA con Google Authenticator">
+  <span class="kicker">7.0 · Práctica 9: 2FA</span>
+  <h2>Clave SSH + código del móvil</h2>
+  <div class="cols">
+    <div class="prose">
+      <ol>
+        <li><b>Instalar el módulo</b> (servidor): <code>sudo apt install libpam-google-authenticator</code></li>
+        <li><b>Configurar el usuario</b> (servidor, como ese usuario): <code>google-authenticator</code> → escanea el QR con la app. A <i>"time-based"</i> responde <code>n</code> (contador, HOTP) o <code>y</code> (tiempo, TOTP); al resto, <code>y</code> después de leer.</li>
+        <li><b>Activar en PAM:</b> al principio de <code>/etc/pam.d/sshd</code>:<br><code>auth required pam_google_authenticator.so nullok</code><br><small>(<code>nullok</code> deja entrar a quien aún no ha configurado 2FA.)</small></li>
+        <li><b>Activar en SSH</b> (<code>sshd_config</code>): <code>KbdInteractiveAuthentication yes</code> (antes llamada <code>ChallengeResponseAuthentication</code>) y <code>AuthenticationMethods publickey,keyboard-interactive</code>. Después, <code>sudo systemctl restart ssh</code>.</li>
+      </ol>
+    </div>
+    <div class="stack">
+      <pre class="txt"><code>$ ssh server
+(alumno@192.168.8.105) Verification code:
+(alumno@192.168.8.105) Password:
+Welcome to Ubuntu 22.04.5 LTS</code></pre>
+      <div class="callout"><b>¿Por qué pide también la contraseña?</b> <code>keyboard-interactive</code> ejecuta la pila PAM de <code>/etc/pam.d/sshd</code>: primero tu línea del autenticador (el código) y luego <code>@include common-auth</code> (la contraseña). Si comentas <code>@include common-auth</code>, el acceso queda en clave + código.</div>
+      <div class="callout copper"><b>Sin <code>AuthenticationMethods</code></b>, con una clave válida SSH no te pediría el código: el 2FA solo se aplicaría a quien entra con contraseña.</div>
+      <div class="callout bad"><b>Deja una sesión abierta</b> hasta comprobar que puedes volver a entrar.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-2fa" data-title="Activar 2FA" data-level="3">
+  <span class="kicker">7.1</span>
+  <h2>Activar el doble factor en el servidor</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> El servidor del aula guarda las notas: además de tu clave, quieres pedir un código del móvil.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>En el servidor, instala el módulo y ejecuta <code>google-authenticator</code> como <code>alumno</code>.</li>
+        <li>Añade la línea de PAM al principio de <code>/etc/pam.d/sshd</code>.</li>
+        <li>En <code>sshd_config</code>, pon <code>KbdInteractiveAuthentication yes</code> (cambiando la línea que ya existe) y añade <code>AuthenticationMethods publickey,keyboard-interactive</code>.</li>
+        <li>Valida, reinicia, sal y vuelve a entrar con el código (<code>movil</code> te lo enseña en el laboratorio).</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo apt install</code><code>google-authenticator</code><code>sudo nano</code><code>sudo sshd -t</code><code>movil</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>En el laboratorio</b> el comando <code>movil</code> hace de app del teléfono: muestra el código de 6 cifras de cada cuenta.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh server_aula
+sudo apt install libpam-google-authenticator
+google-authenticator               # como alumno, sin sudo
+│ Do you want authentication tokens to be time-based (y/n) n
+│ (QR) Your new secret key is: …   Your emergency scratch codes are: …
+│ Do you want me to update your "/home/alumno/.google_authenticator" file? (y/n) y
+sudo nano /etc/pam.d/sshd          # primera línea:
+│ auth required pam_google_authenticator.so nullok
+sudo nano /etc/ssh/sshd_config     # cambia la existente y añade la otra:
+│ KbdInteractiveAuthentication yes
+│ AuthenticationMethods publickey,keyboard-interactive
+sudo sshd -t
+sudo systemctl restart ssh
+exit
+movil                              # (laboratorio) código del móvil
+│ 📱 Google Authenticator · alumno@server: 492 817
+ssh server_aula
+│ (alumno@192.168.8.105) Verification code:
+│ (alumno@192.168.8.105) Password:
+│ Welcome to Ubuntu 22.04.5 LTS</code></pre></div>
+  </details>
+</section>
+
+<section class="slide" id="s7-1" data-title="sshuttle y VPN">
+  <span class="kicker">7.2 · Práctica 11: sshuttle</span>
+  <h2>Tres formas de sacar tu tráfico por SSH</h2>
+  <div class="tw"><table>
+    <tr><th></th><th><code>ssh -D</code> (SOCKS)</th><th><code>sshuttle</code></th><th><code>ssh -w</code> (tun)</th></tr>
+    <tr><td>Qué apps</td><td>Las que admiten proxy (o con tsocks)</td><td><b>Todas</b>, de forma transparente</td><td>Todas: es una red de nivel 3</td></tr>
+    <tr><td>Root en el cliente</td><td>No</td><td>Sí (usa sudo para el cortafuegos local)</td><td>Sí</td></tr>
+    <tr><td>Root en el servidor</td><td>No</td><td><b>No</b> (solo Python)</td><td>Sí, y <code>PermitTunnel yes</code></td></tr>
+    <tr><td>Configuración</td><td>Una línea</td><td>Una línea</td><td>IPs, rutas, NAT en los dos extremos</td></tr>
+  </table></div>
+  <div class="cols" style="margin-top:14px">
+    <div class="codewrap"><pre class="sh"><code>sudo apt install sshuttle                 # en el cliente
+sshuttle --dns -r student@servidor_publico 0.0.0.0/0 -x IP_servidor_publico   # VPN completa
+sshuttle -r student@servidor_publico 192.168.1.0/24   # solo la red interna
+sshuttle --dns -r aws 0.0.0.0/0 -x 54.234.203.133     # con AWS
+sudo killall sshuttle                     # cerrar (desde otra terminal)</code></pre></div>
+    <div class="stack">
+      <div class="callout"><b><code>-x IP</code></b> excluye la IP del propio servidor: todo va por el túnel <b>excepto</b> el tráfico que mantiene vivo el túnel. <code>--dns</code> manda también las consultas DNS.</div>
+      <div class="callout copper"><b>Lánzalo sin sudo</b>: sshuttle pide la contraseña de sudo cuando la necesita. Con <code>sudo sshuttle -r aws</code> se usaría el <code>~/.ssh/config</code> de root, que no tiene el atajo <code>aws</code>.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-sshuttle" data-title="VPN con sshuttle" data-level="2">
+  <span class="kicker">7.3</span>
+  <h2>VPN en una línea con <code>sshuttle</code></h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Quieres que <b>todo</b> el tráfico de tu PC (no solo el navegador) salga por tu EC2 de AWS y llegar a sus máquinas privadas.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Instala sshuttle y mira tu IP pública.</li>
+        <li>Lanza la VPN completa por <code>aws</code> excluyendo la IP del servidor.</li>
+        <li>Comprueba la IP con <code>ifconfig.me</code> e <code>ipinfo.io</code>, y llega a <code>172.31.26.156:22</code> con <code>nc</code> (sin tsocks).</li>
+        <li>Cierra la VPN y comprueba que vuelves a tu IP.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo apt install sshuttle</code><code>sshuttle --dns -r -x</code><code>curl</code><code>nc -vz</code><code>sudo killall sshuttle</code></div>
+    </div>
+    <div class="stack"><div class="callout"><b>En una terminal real</b> sshuttle se queda en primer plano mostrando <code>c : Connected to server.</code>: abre otra terminal para probar. El laboratorio lo deja en segundo plano.</div></div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>sudo apt install sshuttle
+curl ifconfig.me
+│ 83.45.120.17
+sshuttle --dns -r aws 0.0.0.0/0 -x 54.234.203.133
+│ [local sudo] Password:
+│ c : Connected to server.
+# (otra terminal)
+curl ifconfig.me
+│ 54.234.203.133
+curl ipinfo.io
+│ "ip": "54.234.203.133", "hostname": "ec2-54-234-203-133.compute-1.amazonaws.com", "city": "Ashburn"
+nc -vz 172.31.26.156 22
+│ Connection to 172.31.26.156 22 port [tcp/ssh] succeeded!
+sudo killall sshuttle
+curl ifconfig.me
+│ 83.45.120.17</code></pre></div>
+  </details>
+</section>
+
+<section class="slide" id="s7-2" data-title="VPN real con -w y rutas /1">
+  <span class="kicker">7.4 · Práctica 10: VPN real (-w tun)</span>
+  <h2>VPN de nivel 3: interfaces <code>tun</code>, NAT y rutas</h2>
+  <div class="cols wide-r">
+    <div class="prose">
+      <ol>
+        <li><b>Servidor:</b> <code>PermitTunnel yes</code> y root con acceso (mejor <code>PermitRootLogin prohibit-password</code>: solo con clave, nunca contraseña en una IP pública). <code>sudo sysctl -w net.ipv4.ip_forward=1</code></li>
+        <li><b>Cliente:</b> <code>sudo ssh -w any:any -fN root@servidor_publico</code> → crea <code>tun0</code> en los dos lados. Requiere root en <b>ambos</b>.</li>
+        <li><b>IPs y levantar:</b> servidor <code>10.10.10.1/24 peer 10.10.10.2</code>, cliente <code>10.10.10.2/24 peer 10.10.10.1</code>, y en los dos <code>ip link set tun0 up</code>.</li>
+        <li><b>Servidor (NAT):</b> <code>iptables -t nat -A POSTROUTING -s 10.10.10.0/24 -o eth0 -j MASQUERADE</code> (en EC2 la interfaz es <code>ens5</code>).</li>
+        <li><b>Cliente (rutas):</b> ruta /32 al servidor por tu puerta de enlace, y <code>0.0.0.0/1</code> + <code>128.0.0.0/1</code> por <code>10.10.10.1</code>.</li>
+      </ol>
+      <p style="font-size:.92em"><b>¿Por qué dos /1?</b> Juntas cubren todo Internet (0.0.0.0–127.255.255.255 y 128.0.0.0–255.255.255.255) y, al ser <b>más específicas</b> que <code>0.0.0.0/0</code>, ganan sin borrar tu ruta por defecto. Pero también capturan la IP del servidor: sin la ruta /32, los paquetes del propio túnel intentarían ir por dentro del túnel y la conexión colapsaría.</p>
+    </div>
+    <div class="widget" id="rtW"><div class="wt">¿Por dónde sale cada paquete?</div>
+      <div class="wrow"><label>IP destino <input id="rtIp" value="34.160.111.145"></label>
+        <button class="btn small" type="button" data-ip="34.160.111.145">ifconfig.me</button><button class="btn small" type="button" data-ip="142.250.184.14">google</button><button class="btn small" type="button" data-ip="54.234.203.133">servidor AWS</button><button class="btn small" type="button" data-ip="192.168.8.105">server del aula</button></div>
+      <div class="wrow"><label><input type="checkbox" id="rt32" checked style="width:auto"> Ruta /32 al servidor</label><label><input type="checkbox" id="rt1" checked style="width:auto"> Rutas /1 por tun0</label></div>
+      <div class="tw"><table class="rtable" id="rtT"></table></div>
+      <div class="stepcap" id="rtCap" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-vpn-tun" data-title="VPN real con ssh -w" data-level="3">
+  <span class="kicker">7.5 · Práctica AWS</span>
+  <h2>VPN de nivel 3 con <code>ssh -w</code> y una EC2</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Quieres una VPN "de verdad" con tu EC2: una red <code>10.10.10.0/24</code> entre tu PC y AWS y todo tu tráfico saliendo por Virginia, sin proxy ni sshuttle.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li><b>aws:</b> <code>PermitTunnel yes</code> y <code>PermitRootLogin prohibit-password</code>; copia tu <code>authorized_keys</code> al de root; reinicia; activa <code>ip_forward</code>; añade el MASQUERADE por <code>ens5</code>.</li>
+        <li><b>PC:</b> crea el túnel con <code>sudo ssh -i ~/.ssh/labsuser.pem -w any:any -fN root@54.234.203.133</code>.</li>
+        <li>Pon las IPs a <code>tun0</code> en los dos extremos, levántalas y haz <code>ping 10.10.10.1</code>.</li>
+        <li><b>PC:</b> añade la ruta /32 al servidor por <code>192.168.8.1</code> y las dos /1 por <code>10.10.10.1</code>. Comprueba <code>curl ifconfig.me</code>.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo ssh -w</code><code>ip addr add</code><code>ip link set</code><code>sysctl -w</code><code>iptables</code><code>ip route add</code></div>
+    </div>
+    <div class="stack">
+      <div class="callout warn"><b>¿Por qué <code>-i ~/.ssh/labsuser.pem</code> y la IP?</b> Con <code>sudo</code>, ssh se ejecuta como root y usa <code>/root/.ssh/config</code>: el atajo <code>aws</code> no existe ahí.</div>
+      <div class="callout"><b>Root en AWS</b> tiene un <code>authorized_keys</code> que solo dice "Please login as the user ubuntu". Por eso se copia el de ubuntu.</div>
+      <div class="callout bad"><b>Prueba sin la ruta /32</b> y verás caer el túnel: es el colapso que describen los apuntes.</div>
+    </div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code># 1. En la EC2
+ssh aws
+sudo nano /etc/ssh/sshd_config     # PermitTunnel yes · PermitRootLogin prohibit-password
+sudo cp ~/.ssh/authorized_keys /root/.ssh/authorized_keys
+sudo systemctl restart ssh
+sudo sysctl -w net.ipv4.ip_forward=1
+│ net.ipv4.ip_forward = 1
+ip a                               # la interfaz se llama ens5
+sudo iptables -t nat -A POSTROUTING -s 10.10.10.0/24 -o ens5 -j MASQUERADE
+exit
+# 2. En el PC: crear el túnel (tun0 en los dos lados)
+sudo ssh -i ~/.ssh/labsuser.pem -w any:any -fN root@54.234.203.133
+# 3. IPs y levantar las interfaces
+sudo ip addr add 10.10.10.2/24 peer 10.10.10.1 dev tun0
+sudo ip link set tun0 up
+ssh aws "sudo ip addr add 10.10.10.1/24 peer 10.10.10.2 dev tun0 &amp;&amp; sudo ip link set tun0 up"
+ping -c 2 10.10.10.1
+│ 64 bytes from 10.10.10.1: icmp_seq=1 ttl=64 time=85.3 ms
+# 4. Rutas en el PC: primero la /32 al servidor, después las /1
+sudo ip route add 54.234.203.133/32 via 192.168.8.1
+sudo ip route add 0.0.0.0/1 via 10.10.10.1 dev tun0
+sudo ip route add 128.0.0.0/1 via 10.10.10.1 dev tun0
+curl ifconfig.me
+│ 54.234.203.133</code></pre></div>
+  </details>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 8 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u8" data-title="Unidad 8 · Referencia" data-unit="8">
+  <div class="num">08</div>
+  <div>
+    <span class="kicker">Unidad 8</span>
+    <h2>Referencia</h2>
+    <p class="lead">Para tener a mano: chuleta de comandos, errores típicos y glosario.</p>
+    <ul><li>Chuleta</li><li>Errores frecuentes y su solución</li><li>Matices importantes</li><li>Glosario con buscador</li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s8-1" data-title="Chuleta">
+  <span class="kicker">8.1</span>
+  <h2>Chuleta de SSH</h2>
+  <div class="cols">
+    <div class="tw"><table class="cmd">
+      <tr><th>Quiero…</th><th>Comando</th></tr>
+      <tr><td>Entrar</td><td><code>ssh usuario@ip</code> · <code>ssh -p 2222 …</code> · <code>ssh atajo</code></td></tr>
+      <tr><td>Un comando remoto</td><td><code>ssh atajo "comando"</code></td></tr>
+      <tr><td>Crear claves</td><td><code>ssh-keygen -t ed25519</code></td></tr>
+      <tr><td>Autorizar mi clave</td><td><code>ssh-copy-id usuario@ip</code></td></tr>
+      <tr><td>Olvidar un servidor</td><td><code>ssh-keygen -R ip</code></td></tr>
+      <tr><td>Agente</td><td><code>eval $(ssh-agent -s)</code> · <code>ssh-add</code> · <code>ssh-add -l</code></td></tr>
+      <tr><td>Copiar</td><td><code>scp [-r] origen equipo:ruta</code></td></tr>
+      <tr><td>Sincronizar</td><td><code>rsync -avz --delete orig/ equipo:dest/</code></td></tr>
+      <tr><td>Montar</td><td><code>sshfs equipo:ruta carpeta</code> · <code>fusermount3 -u carpeta</code></td></tr>
+    </table></div>
+    <div class="tw"><table class="cmd">
+      <tr><th>Quiero…</th><th>Comando</th></tr>
+      <tr><td>App gráfica</td><td><code>ssh -X equipo</code></td></tr>
+      <tr><td>Servicio remoto en mi PC</td><td><code>ssh -L 8080:destino:puerto -N -f equipo</code></td></tr>
+      <tr><td>Publicar mi PC</td><td><code>ssh -R 9090:localhost:80 -N -f equipo</code> (+ <code>GatewayPorts yes</code>)</td></tr>
+      <tr><td>Proxy SOCKS</td><td><code>ssh -D 1080 -N -f equipo</code></td></tr>
+      <tr><td>Saltar por bastión</td><td><code>ssh -J usuario@bastion usuario@interno</code></td></tr>
+      <tr><td>VPN fácil</td><td><code>sshuttle --dns -r equipo 0.0.0.0/0 -x IP</code></td></tr>
+      <tr><td>Cerrar túnel</td><td><code>pkill -f "ssh -L 8080"</code></td></tr>
+      <tr><td>Servidor: aplicar cambios</td><td><code>sudo sshd -t &amp;&amp; sudo systemctl restart ssh</code></td></tr>
+      <tr><td>Depurar</td><td><code>ssh -v …</code> · <code>sudo journalctl -u ssh</code></td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section class="slide" id="s8-2" data-title="Errores frecuentes">
+  <span class="kicker">8.2</span>
+  <h2>Errores frecuentes</h2>
+  <div class="tw"><table>
+    <tr><th>Mensaje</th><th>Causa y solución</th><th></th></tr>
+    <tr><td><code>Connection refused</code></td><td>sshd parado o en otro puerto. <code>-p</code> correcto, <code>systemctl status ssh</code>.</td><td><a class="chip" href="#e-puerto">→</a></td></tr>
+    <tr><td><code>Connection timed out</code></td><td>No hay ruta o un firewall descarta (Security Group de AWS, red privada).</td><td><a class="chip" href="#e-bastion">→</a></td></tr>
+    <tr><td><code>Permission denied (publickey)</code></td><td>Tu clave no está en <code>authorized_keys</code>, usuario equivocado o contraseñas desactivadas. Prueba <code>ssh -v</code>.</td><td><a class="chip" href="#e-copyid">→</a></td></tr>
+    <tr><td><code>UNPROTECTED PRIVATE KEY FILE!</code></td><td>Permisos demasiado abiertos: <code>chmod 400 clave</code>.</td><td><a class="chip" href="#e-aws">→</a></td></tr>
+    <tr><td><code>REMOTE HOST IDENTIFICATION HAS CHANGED!</code></td><td>Servidor reinstalado (o ataque): <code>ssh-keygen -R ip</code> si sabes el motivo.</td><td><a class="chip" href="#e-hostkey">→</a></td></tr>
+    <tr><td><code>Could not open a connection to your authentication agent</code></td><td>Falta <code>eval $(ssh-agent -s)</code> en esta terminal.</td><td><a class="chip" href="#e-agent">→</a></td></tr>
+    <tr><td><code>bind … Address already in use</code></td><td>El puerto local del túnel ya está ocupado (¿un túnel anterior?). <code>pkill -f</code> o usa otro puerto.</td><td><a class="chip" href="#e-tunel-l">→</a></td></tr>
+    <tr><td>El <code>-R</code> solo funciona dentro del servidor</td><td>Falta <code>GatewayPorts yes</code> (y recrear el túnel).</td><td><a class="chip" href="#e-tunel-r">→</a></td></tr>
+    <tr><td>Cambio en <code>sshd_config</code> que "no hace nada"</td><td>No has reiniciado, o hay un valor anterior (primero gana) o en <code>sshd_config.d/</code>. Mira <code>sudo sshd -T</code>.</td><td><a class="chip" href="#e-2fa">→</a></td></tr>
+    <tr><td><code>Job for ssh.service failed</code></td><td>Error de sintaxis: <code>sudo sshd -t</code> dice la línea. Las sesiones abiertas siguen vivas: arréglalo desde ahí.</td><td><a class="chip" href="#e-root">→</a></td></tr>
+  </table></div>
+</section>
+
+<section class="slide" id="s8-3" data-title="Matices importantes">
+  <span class="kicker">8.3</span>
+  <h2>Matices importantes</h2>
+  <div class="cols">
+    <div class="prose">
+      <ul>
+        <li><b>SSH-2 no envía la clave simétrica cifrada con RSA.</b> El esquema "el cliente propone una clave simétrica y la cifra con la pública del servidor" es el de SSH-1 y TLS antiguo. SSH-2 usa siempre Diffie-Hellman; la clave de host solo <b>firma</b>.</li>
+        <li><b>El "desafío"</b> que firma el cliente al autenticarse con clave es el identificador de sesión (el hash del intercambio DH): único para cada conexión.</li>
+        <li><b>Cuántica:</b> la amenaza principal es para la criptografía asimétrica (DH, RSA, curvas). OpenSSH ya usa intercambios híbridos post-cuánticos.</li>
+        <li><b>En <code>sshd_config</code> gana el primer valor</b>, y los ficheros de <code>sshd_config.d/</code> se leen al principio.</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <ul>
+        <li><b>En Ubuntu el servicio se llama <code>ssh</code></b> (<code>sshd</code> es un alias que también funciona). En 24.04 arranca por socket.</li>
+        <li><b><code>ChallengeResponseAuthentication</code></b> es el nombre antiguo de <code>KbdInteractiveAuthentication</code>.</li>
+        <li><b>VPN con <code>-w</code>:</b> hay que levantar las interfaces (<code>ip link set tun0 up</code>) y añadir la ruta /32 al servidor antes de las /1.</li>
+        <li><b><code>tsocks</code></b> está anticuado; <code>proxychains4</code> hace lo mismo y se mantiene.</li>
+        <li><b><code>-L</code> escucha solo en localhost</b> de tu PC. Para compartirlo con tu red: <code>-L 0.0.0.0:8080:…</code> (con cuidado).</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="glosario" data-title="Glosario">
+  <span class="kicker">8.4</span>
+  <h2>Glosario</h2>
+  <input class="gl-search" id="glQ" type="search" placeholder="Buscar término…" aria-label="Buscar en el glosario">
+  <div class="gl" id="glL"></div>
+</section>
+
+<section class="slide" id="creditos" data-title="Créditos">
+  <span class="kicker">Créditos</span>
+  <h2>Sobre este material</h2>
+  <div class="cols">
+    <div class="prose">
+      <p><b>SSH en la práctica: de novato a experto en conexiones seguras.</b> Administración de Sistemas Informáticos en Red · Servicios en Red e Internet · Centro San Luis.</p>
+      <p>Profesor: <b>Juan Carlos San Román</b>.</p>
+      <p>Adaptación de los apuntes del profesorado "Tutorial completo de SSH" (I: de novato a experto en conexiones seguras; II: domina el pivoting, guía práctica de SSH tunneling). Los esquemas de túneles <code>-L</code>/<code>-R</code> se inspiran en los diagramas usados en clase.</p>
+      <p>Para saber más: <a href="https://man.openbsd.org/ssh">man ssh</a> · <a href="https://man.openbsd.org/sshd_config">man sshd_config</a> · <a href="https://www.openssh.com/">OpenSSH</a> · <a href="https://sshuttle.readthedocs.io/">sshuttle</a>.</p>
+      <p style="color:var(--muted)">¡Practica! La práctica hace al maestro. El genio se compone de un 2 % de talento y de un 98 % de perseverancia.</p>
+    </div>
+    <div class="stack">
+      <div class="logos-main" style="margin:0"><div class="main" style="border:1px solid var(--line)"><img src="img/logo-sanluis.png" alt="Centro San Luis" width="500" height="110"></div></div>
+      <div class="ia-decl" style="margin:0"><img src="img/ia-verde.png" alt="Semáforo de uso de IA: verde, permitido" width="149" height="200"><div><b>Declaración de uso de IA</b> · Guía de uso de la IA en el aula, Centro San Luis (nivel verde). Adaptación de apuntes propios del profesorado; se ha utilizado IA para la redacción de los ejercicios, el formateo, los esquemas interactivos y el simulador, con revisión y validación del profesorado.</div></div>
+    </div>
+  </div>
+</section>
+
+<footer class="footer"><span>SSH en la práctica · CFGS ASIR · Centro San Luis</span><span>Juan Carlos San Román · 2026-27</span></footer>
+</main>
+</div>
+
+<div class="pres-ui" role="toolbar" aria-label="Controles de presentación">
+  <button class="btn small" id="pPrev" type="button" aria-label="Anterior">←</button>
+  <button class="btn small" id="pNext" type="button" aria-label="Siguiente">→</button>
+  <span class="count" id="pCount"></span>
+  <span class="prog"><i id="pProg"></i></span>
+  <button class="btn small" id="pSol" type="button">✓ Solución (S)</button>
+  <button class="btn small" id="pFull" type="button">⛶ Pantalla completa</button>
+  <button class="btn small" id="pExit" type="button">Salir (Esc)</button>
+</div>
+
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+/* ── tema ── */
+$('#themeBtn').addEventListener('click',()=>{
+  const r=document.documentElement, dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
+  r.dataset.theme=dark?'light':'dark'; drawTun();
+});
+
+/* ── numeración de ejercicios, niveles e índice ── */
+const LV={1:['básico','ok'],2:['medio','warn'],3:['avanzado','bad']};
+$$('section.ex').forEach((s,i)=>{ const n=i+1; s.dataset.n=n; const k=s.querySelector('.kicker'); const lv=LV[s.dataset.level]||LV[1];
+  k.innerHTML=`<span>Ejercicio ${n} · ${k.innerHTML}</span><span class="pill ${lv[1]}">${lv[0]}</span>`;
+  s.dataset.title=`Ej ${n} · ${s.dataset.title}`; });
+(function exIndex(){ let h='', open=false;
+  $$('main > section').forEach(s=>{
+    if(s.dataset.unit){ if(open) h+='</div>'; h+=`<div class="grp"><h4>${s.dataset.unit} · ${s.dataset.title.replace(/^Unidad \d+ · /,'')}</h4>`; open=true; }
+    else if(s.classList.contains('ex')){ const lv=LV[s.dataset.level]||LV[1]; h+=`<a href="#${s.id}"><b>${s.dataset.n}</b><span>${s.dataset.title.replace(/^Ej \d+ · /,'')} <span class="pill ${lv[1]}" style="font-size:.6rem">${lv[0][0].toUpperCase()}</span></span></a>`; } });
+  if(open) h+='</div>'; $('#exIndex').innerHTML=h; })();
+
+/* ── índice lateral ── */
+const slides=$$('main > section');
+(function buildToc(){ let html='<ol>', open=false;
+  slides.forEach(s=>{ const t=s.dataset.title||''; if(!s.id) return;
+    if(s.dataset.unit){ if(open) html+='</ol></li>'; html+=`<li class="u"><a href="#${s.id}"><span class="n">${s.dataset.unit}</span>${t.replace(/^Unidad \d+ · /,'')}</a><ol>`; open=true; }
+    else if(open) html+=`<li><a href="#${s.id}">${t}</a></li>`;
+    else html+=`<li class="u"><a href="#${s.id}"><span class="n">·</span>${t}</a></li>`; });
+  if(open) html+='</ol></li>'; $('#toc').innerHTML=html+'</ol>'; })();
+const tocLinks=$$('#toc a');
+if('IntersectionObserver' in window){
+  const io=new IntersectionObserver(es=>{es.forEach(e=>{ if(e.isIntersecting){ tocLinks.forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+e.target.id)); const on=tocLinks.find(a=>a.classList.contains('on')); if(on&&!document.body.classList.contains('present')){ const sb=$('#toc'), r=on.getBoundingClientRect(), R=sb.getBoundingClientRect(); if(r.top<R.top+40||r.bottom>R.bottom-40) sb.scrollTop+=r.top-R.top-R.height/2; } }});},{rootMargin:'-40% 0px -55% 0px'});
+  slides.forEach(s=>io.observe(s));
+}
+
+/* ── código: comando / # comentario / │ salida ── */
+const PROG=/(^|&amp;&amp; |; |\| )(sudo |tsocks )?(ssh-keygen|ssh-copy-id|ssh-agent|ssh-add|ssh|scp|sftp|rsync|sshfs|sshuttle|fusermount3|eval|sudo|tsocks|Get-Content|type)\b/g;
+$$('pre.sh code').forEach(c=>{
+  const raw=c.textContent.replace(/^\n/,''); c.dataset.raw=raw;
+  c.innerHTML=raw.split('\n').map(l=>{
+    if(/^│/.test(l)) return `<span class="o">${esc(l.replace(/^│ ?/,''))||' '}</span>`;
+    if(/^\s*#/.test(l)) return `<span class="ln c">${esc(l)}</span>`;
+    const m=l.match(/^(.*?\S)(\s{2,}#\s.*)$/); let cmd=m?m[1]:l, com=m?m[2]:'';
+    cmd=esc(cmd).replace(PROG,(_,a,b,p)=>`${a}${b?`<span class="g">${b.trim()}</span> `:''}<span class="g">${p}</span>`);
+    return `<span class="ln">${(cmd+(com?`<span class="c">${esc(com)}</span>`:''))||' '}</span>`;
+  }).join('');
+});
+$$('pre.txt code').forEach(c=>{ c.innerHTML=c.textContent.replace(/^\n/,'').split('\n').map(l=>/^\s*#/.test(l)?`<span class="c">${esc(l)}</span>`:esc(l).replace(/(\s{2,}#.*)$/,'<span class="c">$1</span>')).join('\n'); });
+$$('.codewrap').forEach(w=>{ const b=document.createElement('button'); b.type='button'; b.className='btn small copy'; b.textContent='Copiar';
+  b.addEventListener('click',async()=>{ const raw=w.querySelector('code').dataset.raw||w.querySelector('code').textContent;
+    const txt=raw.split('\n').filter(l=>!/^│/.test(l)).map(l=>l.replace(/\s{2,}#\s.*$/,'')).join('\n').trim();
+    try{ await navigator.clipboard.writeText(txt); b.textContent='Copiado ✓'; }catch(e){ b.textContent='Selecciona y copia'; } setTimeout(()=>b.textContent='Copiar',1600); });
+  w.prepend(b); });
+$$('[data-tabgroup]').forEach(g=>{ const btns=[...g.querySelectorAll('button')]; const panes=[...g.parentElement.querySelectorAll(':scope > [data-pane]')];
+  btns.forEach(b=>b.addEventListener('click',()=>{ btns.forEach(x=>x.setAttribute('aria-selected',x===b)); panes.forEach(p=>p.hidden=p.dataset.pane!==b.dataset.tab); })); });
+
+/* ── soluciones ── */
+$('#solBtn').addEventListener('click',()=>{ const b=$('#solBtn'), on=b.getAttribute('aria-pressed')!=='true'; b.setAttribute('aria-pressed',on); $$('details.sol').forEach(d=>d.open=on); });
+
+/* ── modo presentación ── */
+let cur=0, present=false; const pres=[...slides];
+function show(i){ cur=Math.max(0,Math.min(pres.length-1,i)); pres.forEach((s,k)=>s.classList.toggle('active',k===cur));
+  $('#pCount').textContent=(cur+1)+' / '+pres.length; $('#pProg').style.width=((cur+1)/pres.length*100)+'%';
+  pres[cur].scrollTop=0; if(pres[cur].id) history.replaceState(null,'','#'+pres[cur].id); $('#pSol').style.visibility=pres[cur].querySelector('details.sol')?'visible':'hidden'; }
+function enter(i){ const k=i==null?currentIndex():i; present=true; document.body.classList.add('present'); show(k); }
+function exit(){ present=false; document.body.classList.remove('present'); pres.forEach(s=>s.classList.remove('active'));
+  if(document.fullscreenElement) document.exitFullscreen().catch(()=>{}); const s=pres[cur]; requestAnimationFrame(()=>s.scrollIntoView({block:'start'})); }
+function currentIndex(){ let best=0,bd=1e9; pres.forEach((s,k)=>{ const d=Math.abs(s.getBoundingClientRect().top-70); if(d<bd){bd=d;best=k;} }); return best; }
+function togSol(){ const d=pres[cur]&&pres[cur].querySelector('details.sol'); if(d){ d.open=!d.open; if(d.open) setTimeout(()=>d.scrollIntoView({block:'nearest',behavior:RM?'auto':'smooth'}),30); } }
+$('#presBtn').addEventListener('click',()=>enter());
+$$('[data-present]').forEach(b=>b.addEventListener('click',()=>enter(0)));
+$('#pPrev').addEventListener('click',()=>show(cur-1)); $('#pNext').addEventListener('click',()=>show(cur+1)); $('#pExit').addEventListener('click',exit); $('#pSol').addEventListener('click',togSol);
+function full(){ try{ if(!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{}); else document.exitFullscreen().catch(()=>{}); }catch(e){} }
+$('#pFull').addEventListener('click',full);
+document.addEventListener('keydown',e=>{
+  const tag=(e.target.tagName||'').toLowerCase(); if(['input','select','textarea'].includes(tag)||document.body.classList.contains('lab-on')) return;
+  if(!present && (e.key==='p'||e.key==='P')){ enter(); e.preventDefault(); return; }
+  if(!present) return;
+  if(['ArrowRight','PageDown',' '].includes(e.key)){ show(cur+1); e.preventDefault(); }
+  else if(['ArrowLeft','PageUp'].includes(e.key)){ show(cur-1); e.preventDefault(); }
+  else if(e.key==='Home') show(0); else if(e.key==='End') show(pres.length-1);
+  else if(e.key==='Escape') exit(); else if(e.key==='f'||e.key==='F') full(); else if(e.key==='s'||e.key==='S') togSol();
+});
+let tx=null; document.addEventListener('touchstart',e=>{tx=e.touches[0].clientX},{passive:true});
+document.addEventListener('touchend',e=>{ if(!present||tx==null) return; const dx=e.changedTouches[0].clientX-tx; if(Math.abs(dx)>70) show(cur+(dx<0?1:-1)); tx=null; },{passive:true});
+document.addEventListener('click',e=>{ const a=e.target.closest('a[href^="#"]'); if(!a||!present) return; const k=pres.findIndex(s=>s.id===a.getAttribute('href').slice(1)); if(k>=0){ e.preventDefault(); show(k); } });
+
+/* ── portada: paquetes cifrados por un túnel ── */
+(function hero(){ const c=$('#heroCanvas'); if(!c) return; const g=c.getContext('2d'); let t=0; const H='0123456789abcdef';
+  const pk=Array.from({length:14},(_,i)=>({x:i*42,lane:i%3,txt:Array.from({length:4},()=>H[Math.random()*16|0]).join('')}));
+  function draw(){ g.clearRect(0,0,540,520);
+    for(let l=0;l<3;l++){ const y=170+l*90; g.strokeStyle='rgba(160,172,255,.35)'; g.lineWidth=34; g.lineCap='round'; g.beginPath(); g.moveTo(250,y); g.lineTo(530,y); g.stroke();
+      g.strokeStyle='rgba(229,141,82,.9)'; g.lineWidth=2; g.setLineDash([6,8]); g.lineDashOffset=-t; g.beginPath(); g.moveTo(250,y); g.lineTo(530,y); g.stroke(); g.setLineDash([]); }
+    g.font='600 13px JetBrains Mono, monospace'; g.textAlign='center';
+    pk.forEach(p=>{ const x=250+(p.x+t*(1+p.lane*.3))%290, y=174+p.lane*90; g.fillStyle='rgba(21,26,43,.9)'; g.fillRect(x-22,y-15,44,22); g.fillStyle='#ffb86b'; g.fillText(p.txt,x,y+1); });
+    g.fillStyle='rgba(61,204,156,.95)'; g.font='800 40px Archivo, sans-serif'; g.fillText('🔒',470,110);
+    t+=.6; if(!RM) requestAnimationFrame(draw); }
+  draw(); })();
+
+/* ── DH: pintura ── */
+(function paint(){ const W=$('#paintW'); if(!W) return;
+  const P={pub:[240,200,40]}, SEC=[['Rojo',[220,40,40]],['Azul',[40,80,220]],['Rosa',[230,90,170]],['Morado',[120,50,160]]];
+  let a=0,b=1,step=6;
+  const mix=(...cs)=>cs[0].map((_,i)=>Math.round(Math.pow(cs.reduce((s,c)=>s*Math.max(c[i],1),1),1/cs.length))); // media geométrica ≈ mezcla de pigmentos
+  const rgb=c=>`rgb(${c.join(',')})`;
+  const CAP=['Alice y Bob acuerdan en público un color común: amarillo. El espía también lo ve.','Cada uno elige en secreto otro color. Nunca lo envían.','Cada uno mezcla el amarillo con su secreto y envía la mezcla por la red.','El espía ve las dos mezclas, pero separar los colores de una mezcla es (casi) imposible.','Alice añade su secreto a la mezcla de Bob; Bob añade el suyo a la de Alice.','Los dos tienen exactamente el mismo color final. Esa es la clave simétrica compartida, y nunca ha viajado por la red.'];
+  ['a','b'].forEach(w=>{ const box=W.querySelector(`.picks[data-who="${w}"]`); SEC.forEach(([n,c],i)=>{ const btn=document.createElement('button'); btn.type='button'; btn.style.background=rgb(c); btn.title=n; btn.setAttribute('aria-label',n);
+    btn.addEventListener('click',()=>{ if(w==='a') a=i; else b=i; if(a===b){ if(w==='a') b=(i+1)%SEC.length; else a=(i+1)%SEC.length; } render(); }); box.appendChild(btn); }); });
+  function render(){ const A=SEC[a][1], B=SEC[b][1], am=mix(P.pub,A), bm=mix(P.pub,B), fin=mix(P.pub,A,B);
+    const set=(k,c,vis)=>{ const e=W.querySelector(`[data-s="${k}"]`); e.style.background=rgb(c); e.classList.toggle('hid',!vis); };
+    set('pub',P.pub,step>=1); set('as',A,step>=2); set('bs',B,step>=2); set('am',am,step>=3); set('bm',bm,step>=3); set('af',fin,step>=5); set('bf',fin,step>=5);
+    W.querySelectorAll('.picks').forEach((p,k)=>[...p.children].forEach((x,i)=>x.setAttribute('aria-pressed',i===(k?b:a))));
+    $('#paintCap').textContent=CAP[step-1]; $('#paintN').textContent=`Paso ${step} de 6`; }
+  $('#paintNext').addEventListener('click',()=>{ step=step>=6?1:step+1; render(); }); $('#paintPrev').addEventListener('click',()=>{ step=Math.max(1,step-1); render(); });
+  step=1; render(); })();
+
+/* ── DH: calculadora y espía ── */
+(function dh(){ if(!$('#dhW')) return;
+  const mp=(b,e,m)=>{ b=BigInt(b)%BigInt(m); e=BigInt(e); m=BigInt(m); let r=1n; while(e>0n){ if(e&1n) r=r*b%m; b=b*b%m; e>>=1n; } return r; };
+  const isPrime=n=>{ if(n<2) return false; for(let i=2;i*i<=n;i++) if(n%i===0) return false; return true; };
+  const v=id=>Number($(id).value.replace(/\D/g,''));
+  function calc(){ const p=v('#dhP'), g=v('#dhG'), a=v('#dhA'), b=v('#dhB'); const out=$('#dhOut');
+    if(!p||!g||!a||!b){ out.innerHTML='<div class="card bad">Escribe números enteros positivos.</div>'; return null; }
+    const warn=isPrime(p)?'':'<div class="card warn" style="grid-column:1/-1">p debería ser primo.</div>';
+    const A=mp(g,a,p), B=mp(g,b,p), Sa=mp(B,a,p), Sb=mp(A,b,p);
+    out.innerHTML=warn+`<div class="card ok"><b>Alice</b><br>envía A = ${g}<sup>${a}</sup> mod ${p} = <b>${A}</b><br>calcula S = B<sup>a</sup> = ${B}<sup>${a}</sup> mod ${p}<br>S = <span class="big-s">${Sa}</span></div>
+      <div class="card ind"><b>Bob</b><br>envía B = ${g}<sup>${b}</sup> mod ${p} = <b>${B}</b><br>calcula S = A<sup>b</sup> = ${A}<sup>${b}</sup> mod ${p}<br>S = <span class="big-s">${Sb}</span></div>`;
+    return {p,g,a,A:Number(A)}; }
+  ['#dhP','#dhG','#dhA','#dhB'].forEach(id=>$(id).addEventListener('input',calc));
+  const setv=(p,g,a,b)=>{ $('#dhP').value=p; $('#dhG').value=g; $('#dhA').value=a; $('#dhB').value=b; calc(); $('#dhLog').textContent='El espía conoce p, g y A. Pulsa para ver cuántos intentos necesita.'; };
+  $('#dhSmall').addEventListener('click',()=>setv(23,5,6,15));
+  $('#dhBig').addEventListener('click',()=>setv(2147483647,7,1000000000+Math.floor(Math.random()*1e9),123456789));
+  $('#dhSpy').addEventListener('click',()=>{ const r=calc(); if(!r) return; const {p,g,A}=r, LIM=4e6, t0=performance.now(); let x=1, k=1;
+    if(p>2**31){ $('#dhLog').textContent='Para la demo usa primos menores que 2³¹.'; return; }
+    for(k=1;k<=LIM&&k<p;k++){ x=(x*g)%p; if(x===A) break; }
+    const ms=Math.round(performance.now()-t0);
+    $('#dhLog').textContent=x===A&&k<=LIM?`Probando ${g}^1, ${g}^2, ${g}^3… mod ${p}\n✔ Encontrado: a = ${k} tras ${k.toLocaleString('es')} intentos (${ms} ms).${p<1e6?'\nCon un primo tan pequeño es trivial.':''}`
+      :`✗ Tras ${LIM.toLocaleString('es')} intentos (${ms} ms) no lo ha encontrado.\nCon p ≈ 2³¹ haría falta hasta 2.147 millones de intentos.\nCon los primos de 2048 bits de SSH serían ~10⁶¹⁶: más que átomos en el universo.`; });
+  calc(); })();
+
+/* ── secuencia de conexión ── */
+(function seq(){ const S=$('#seq'); if(!S) return; const ms=[...S.querySelectorAll('.m')];
+  const go=p=>{ ms.forEach(m=>m.classList.toggle('on',p===9||+m.dataset.p<=p)); $$('#seqBtns button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.p===p)); };
+  $$('#seqBtns button').forEach(b=>b.addEventListener('click',()=>go(+b.dataset.p))); go(9); })();
+
+/* ── constructor de túneles ── */
+const TUN={
+  L:{n:'Túnel local',f:[['lp','Puerto local','8080'],['dh','Destino (visto desde el sshd)','localhost'],['dp','Puerto destino','80'],['sv','Servidor SSH','user@server']],
+    cmd:v=>`ssh -L <span class="lo">${v.lp}</span>:<span class="re">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
+    leg:v=>[['local',`Tu PC escucha en <b>localhost:${v.lp}</b>. Pruébalo con <code>curl localhost:${v.lp}</code>.`],['remote',`El sshd reenvía a <b>${v.dh}:${v.dp}</b>. "localhost" aquí es el propio servidor.`]],
+    nodes:v=>[{x:20,y:90,w:200,h:130,k:'lo',t:'Cliente',l:['ssh client',`escucha en localhost:${v.lp}`]},{x:470,y:90,w:270,h:130,k:'re',t:'Servidor',l:['sshd']},{x:600,y:120,w:120,h:80,k:'pr',t:'',l:['Web server',`localhost:${v.dp}`]}],
+    arrows:v=>[[120,280,120,222,`curl localhost:${v.lp}`],[530,160,598,160,'']] },
+  LB:{n:'Túnel local por un bastión',f:[['lp','Puerto local','8080'],['dh','Destino (visto desde el bastión)','server'],['dp','Puerto destino','80'],['sv','Bastión','user@bastion']],
+    cmd:v=>`ssh -L <span class="lo">${v.lp}</span>:<span class="pr">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
+    leg:v=>[['local',`Tu PC escucha en <b>localhost:${v.lp}</b>.`],['remote',`El bastión (con pata pública y privada) abre la conexión a <b>${v.dh}:${v.dp}</b>, dentro de la red privada.`]],
+    nodes:v=>[{x:20,y:90,w:200,h:130,k:'lo',t:'Cliente',l:['ssh client',`escucha en localhost:${v.lp}`]},{x:430,y:100,w:110,h:110,k:'re',t:'Bastión',l:['sshd']},{x:600,y:110,w:140,h:90,k:'pr',t:v.dh,l:['Web server',`0.0.0.0:${v.dp}`]}],
+    groups:[{x:420,y:60,w:330,h:200,t:'Red privada'}], arrows:v=>[[120,280,120,222,`curl localhost:${v.lp}`],[540,155,598,155,'']] },
+  R:{n:'Túnel inverso',f:[['rp','Puerto en el gateway','8080'],['dh','Destino (visto desde tu PC)','localhost'],['dp','Puerto destino','80'],['sv','Gateway (servidor público)','user@gateway']],
+    cmd:v=>`ssh -R <span class="re">0.0.0.0:${v.rp}</span>:<span class="lo">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
+    leg:v=>[['remote',`El gateway escucha en <b>0.0.0.0:${v.rp}</b> (con <code>GatewayPorts yes</code>; sin él, solo 127.0.0.1).`],['local',`Tu cliente ssh reenvía a <b>${v.dh}:${v.dp}</b>: tu web, aunque estés detrás de un firewall.`]],
+    nodes:v=>[{x:20,y:90,w:250,h:130,k:'lo',t:'Cliente',tx:215,l:['ssh client']},{x:40,y:120,w:110,h:80,k:'pr',t:'',l:['Web server',`localhost:${v.dp}`]},{x:500,y:90,w:220,h:130,k:'re',t:'Gateway',l:['sshd',`escucha en 0.0.0.0:${v.rp}`]}],
+    groups:[{x:10,y:60,w:270,h:200,t:'Red privada'}], arrows:v=>[[750,280,722,190,`curl gateway:${v.rp}`],[178,160,152,160,'']], note:'echo "GatewayPorts yes" >> sshd_config' },
+  RS:{n:'Túnel inverso hacia otro equipo',f:[['rp','Puerto en el gateway','8080'],['dh','Destino (visto desde tu PC)','server'],['dp','Puerto destino','80'],['sv','Gateway','user@gateway']],
+    cmd:v=>`ssh -R <span class="re">0.0.0.0:${v.rp}</span>:<span class="pr">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
+    leg:v=>[['remote',`El gateway escucha en <b>0.0.0.0:${v.rp}</b>.`],['local',`Tu PC reenvía a <b>${v.dh}:${v.dp}</b>, otro equipo de tu red privada.`]],
+    nodes:v=>[{x:20,y:100,w:130,h:110,k:'pr',t:v.dh,l:['Web server',`0.0.0.0:${v.dp}`]},{x:175,y:100,w:110,h:110,k:'lo',t:'Cliente',l:['ssh client']},{x:500,y:90,w:220,h:130,k:'re',t:'Gateway',l:['sshd',`escucha en 0.0.0.0:${v.rp}`]}],
+    groups:[{x:10,y:60,w:285,h:200,t:'Red privada'}], arrows:v=>[[750,280,722,190,`curl gateway:${v.rp}`],[175,155,152,155,'']], note:'echo "GatewayPorts yes" >> sshd_config' },
+  D:{n:'Proxy SOCKS',f:[['lp','Puerto SOCKS local','1080'],['sv','Servidor SSH','user@server']],
+    cmd:v=>`ssh -D <span class="lo">${v.lp}</span> <span class="re">${v.sv}</span>`,
+    leg:v=>[['local',`Tu PC escucha en <b>localhost:${v.lp}</b> como proxy SOCKS5 (navegador, curl --socks5, tsocks).`],['remote','El destino lo decide cada conexión: el sshd la abre hacia Internet con <b>su</b> IP.']],
+    nodes:v=>[{x:20,y:90,w:200,h:130,k:'lo',t:'Cliente',l:['ssh client',`SOCKS en localhost:${v.lp}`]},{x:470,y:90,w:120,h:130,k:'re',t:'Servidor',l:['sshd']},{x:630,y:110,w:115,h:90,k:'net',t:'',l:['Internet','cualquier destino']}],
+    arrows:v=>[[120,280,120,222,'navegador / curl'],[590,155,628,155,'']] }
+};
+let tk='L'; const tv={};
+function drawTun(){ const T=TUN[tk], svg=$('#tunSvg'); if(!svg) return; const v=tv[tk];
+  const col={lo:css('--ok'),re:css('--indigo'),pr:css('--bad'),net:css('--muted')}, ink=css('--ink'), mu=css('--muted'), sf=css('--surface');
+  let h=''; (T.groups||[]).forEach(g=>{ h+=`<rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="10" fill="none" stroke="${mu}" stroke-width="2" stroke-dasharray="7 6"/><text x="${g.x+g.w/2}" y="${g.y+g.h-10}" text-anchor="middle" font-family="Source Sans 3,sans-serif" font-size="14" fill="${mu}">${esc(g.t)}</text>`; });
+  const N=T.nodes(v), a=N.find(n=>n.k==='lo'), b=N.find(n=>n.k==='re');
+  const x1=a.x+a.w, x2=b.x; h+=`<rect x="${Math.min(x1,x2)+8}" y="142" width="${Math.abs(x2-x1)-16}" height="26" rx="13" fill="${css('--surface-2')}" stroke="${mu}" stroke-width="2"/><text x="${(x1+x2)/2}" y="133" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="14" font-weight="600" fill="${ink}">túnel SSH</text>`;
+  N.forEach(n=>{ const c=col[n.k]; h+=`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${c}" fill-opacity="${n.k==='pr'?.85:.14}" stroke="${c}" stroke-width="2.5"/>`;
+    if(n.t) h+=`<text x="${n.x+n.w/2}" y="${n.y-8}" text-anchor="middle" font-family="Archivo,sans-serif" font-weight="800" font-size="16" fill="${ink}">${esc(n.t)}</text>`;
+    n.l.forEach((t,i)=>h+=`<text x="${n.tx||n.x+n.w/2}" y="${n.y+n.h/2+(i-(n.l.length-1)/2)*20+5}" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="${i?12:14}" font-weight="${i?400:700}" fill="${n.k==='pr'?'#fff':ink}">${esc(t)}</text>`); });
+  T.arrows(v).forEach(([x1,y1,x2,y2,t])=>{ h+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${ink}" stroke-width="2" marker-end="url(#ah)"/>`; if(t) h+=`<text x="${x1}" y="${y1+16}" text-anchor="${x1>600?'end':'middle'}" font-family="JetBrains Mono,monospace" font-size="13" fill="${ink}">${esc(t)}</text>`; });
+  if(T.note) h+=`<text x="740" y="25" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="12" fill="${mu}">${esc(T.note)}</text>`;
+  svg.innerHTML=`<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="${ink}"/></marker></defs>`+h;
+  $('#tunCmd').innerHTML=T.cmd(Object.fromEntries(Object.entries(v).map(([k,x])=>[k,esc(x)])));
+  $('#tunLeg').innerHTML=T.leg(Object.fromEntries(Object.entries(v).map(([k,x])=>[k,esc(x)]))).map(([k,t])=>`<div class="card ${k==='local'?'ok':'ind'}"><b>${k==='local'?'Dirección "local"':'Dirección "remota"'}</b><br>${t}</div>`).join('');
+  svg.setAttribute('aria-label','Esquema: '+T.n); }
+function pickTun(k){ tk=k; const T=TUN[k]; tv[k]=tv[k]||Object.fromEntries(T.f.map(f=>[f[0],f[2]]));
+  $('#tunIn').innerHTML=T.f.map(([id,l])=>`<label>${l} <input data-f="${id}" value="${esc(tv[k][id])}"></label>`).join('');
+  $$('#tunIn input').forEach(i=>i.addEventListener('input',()=>{ tv[tk][i.dataset.f]=i.value; drawTun(); }));
+  $$('#tunBtns button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k)); drawTun(); }
+if($('#tunW')){ $$('#tunBtns button').forEach(b=>b.addEventListener('click',()=>pickTun(b.dataset.k))); pickTun('L'); }
+
+/* ── rutas /1 ── */
+(function routes(){ if(!$('#rtW')) return; const ip2n=ip=>ip.split('.').reduce((a,b)=>a*256+(+b),0);
+  const R=[{net:'0.0.0.0/0',via:'192.168.8.1',dev:'eth0',t:'ruta por defecto original'},{net:'192.168.8.0/24',via:'—',dev:'eth0',t:'red local'},{net:'54.234.203.133/32',via:'192.168.8.1',dev:'eth0',t:'el servidor, fuera del túnel',k:'32'},{net:'0.0.0.0/1',via:'10.10.10.1',dev:'tun0',t:'mitad baja de Internet',k:'1'},{net:'128.0.0.0/1',via:'10.10.10.1',dev:'tun0',t:'mitad alta de Internet',k:'1'}];
+  const inC=(ip,c)=>{ const [n,b]=c.split('/'); const bits=+b; if(!bits) return true; const d=2**(32-bits); return Math.floor(ip2n(ip)/d)===Math.floor(ip2n(n)/d); };
+  function run(){ const ip=$('#rtIp').value.trim(); const on=r=>!r.k||(r.k==='32'?$('#rt32').checked:$('#rt1').checked);
+    if(!/^\d+\.\d+\.\d+\.\d+$/.test(ip)){ $('#rtCap').textContent='Escribe una IPv4.'; return; }
+    let best=null; R.forEach(r=>{ if(on(r)&&inC(ip,r.net)&&(!best||+r.net.split('/')[1]>+best.net.split('/')[1])) best=r; });
+    $('#rtT').innerHTML='<tr><th>Destino</th><th>Vía</th><th>Interfaz</th><th></th></tr>'+R.map(r=>`<tr class="${!on(r)?'off':r===best?'hit':''}"><td>${r.net}</td><td>${r.via}</td><td>${r.dev}</td><td style="font-family:var(--f-body)">${r.t}</td></tr>`).join('');
+    let cap=`${ip} → coincide con <b>${best.net}</b> (la más específica: /${best.net.split('/')[1]}) → sale por <b>${best.dev}</b>.`;
+    if(ip==='54.234.203.133'&&best.dev==='tun0') cap+=' ⚠️ ¡Los paquetes del propio túnel SSH irían dentro del túnel! La conexión colapsa. Activa la ruta /32.';
+    else if(best.dev==='tun0') cap+=' Viaja cifrado hasta AWS y sale a Internet con la IP de la EC2.';
+    $('#rtCap').innerHTML=cap; }
+  $('#rtIp').addEventListener('input',run); $('#rt32').addEventListener('change',run); $('#rt1').addEventListener('change',run);
+  $$('#rtW [data-ip]').forEach(b=>b.addEventListener('click',()=>{ $('#rtIp').value=b.dataset.ip; run(); })); run(); })();
+
+/* ── autoevaluación ── */
+(function quiz(){ const Q=$('#quiz1'); if(!Q) return;
+  const D=[['¿Qué viaja por la red en un intercambio Diffie-Hellman?',['La clave simétrica cifrada','Las partes públicas A y B','Las claves privadas a y b'],1,'Solo A = gᵃ mod p y B = gᵇ mod p. El secreto S se calcula en cada extremo.'],
+    ['¿Para qué sirve ~/.ssh/known_hosts?',['Lista de usuarios que pueden entrar','Claves de los servidores en los que confío','Mis claves privadas'],1,'Está en el cliente y detecta un servidor suplantado (Man-in-the-Middle).'],
+    ['¿Dónde se copia tu clave pública para entrar sin contraseña?',['~/.ssh/known_hosts del servidor','~/.ssh/authorized_keys del servidor','/etc/ssh/sshd_config'],1,'Una línea por clave, en el home del usuario con el que entras.'],
+    ['¿Qué demuestra la firma del servidor durante la conexión?',['Que el usuario es quien dice ser','Que el servidor posee la clave privada de host','Que la contraseña es correcta'],1,'El cliente la verifica con la clave pública de host guardada en known_hosts.'],
+    ['¿Qué fichero NUNCA debe salir de tu equipo?',['id_ed25519.pub','id_ed25519','known_hosts'],1,'La clave privada. La .pub se comparte sin problema.'],
+    ['¿Qué problema hace seguro a Diffie-Hellman?',['Factorizar números primos','El logaritmo discreto','La fuerza bruta de contraseñas'],1,'Dado gᵃ mod p, recuperar a es inviable con primos enormes (PLD).']];
+  Q.innerHTML=D.map(([q,o],i)=>`<div class="q"><p>${i+1}. ${q}</p>${o.map((x,j)=>`<button type="button" data-q="${i}" data-o="${j}">${x}</button>`).join('')}<div class="fb" aria-live="polite"></div></div>`).join('');
+  Q.addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; const d=D[b.dataset.q], ok=+b.dataset.o===d[2], q=b.closest('.q');
+    q.querySelectorAll('button').forEach(x=>x.classList.remove('ok','no')); b.classList.add(ok?'ok':'no'); q.querySelector('.fb').textContent=(ok?'✓ Correcto. ':'✗ No. ')+d[3]; }); })();
+
+/* ── glosario ── */
+(function glos(){ const L=$('#glL'); if(!L) return;
+  const G=[['Agente SSH','ssh-agent','Proceso que guarda en memoria tus claves privadas descifradas para no repetir la passphrase.'],
+    ['authorized_keys','servidor','Fichero de claves públicas que pueden entrar en una cuenta. ~/.ssh/authorized_keys.'],
+    ['Bastión (jump host)','red','Servidor expuesto que da acceso a una red privada. Se atraviesa con ssh -J o ProxyJump.'],
+    ['Clave de host','servidor','Par de claves del servidor (/etc/ssh/ssh_host_*). Su pública es la que guardan los clientes en known_hosts.'],
+    ['Diffie-Hellman (DH)','cripto','Intercambio de claves: dos partes acuerdan un secreto por un canal público sin enviarlo.'],
+    ['Ed25519','cripto','Algoritmo de firma con curvas elípticas. Clave corta y rápida; el recomendado para claves SSH.'],
+    ['Fingerprint (huella)','cripto','Resumen corto de una clave pública (SHA256:…) para compararla a simple vista.'],
+    ['GatewayPorts','sshd_config','Permite que los puertos de un túnel -R escuchen en todas las interfaces del servidor, no solo en localhost.'],
+    ['AllowTcpForwarding','sshd_config','Interruptor general de los túneles -L, -R y -D en el servidor.'],
+    ['known_hosts','cliente','"Agenda" de claves de servidores conocidos. Protege contra Man-in-the-Middle.'],
+    ['Man-in-the-Middle','ataque','Un atacante se interpone y se hace pasar por el servidor. known_hosts lo detecta.'],
+    ['MASQUERADE','red','Regla NAT de iptables: los paquetes salen con la IP de la interfaz de salida.'],
+    ['Passphrase','cliente','Contraseña que cifra tu clave privada en el disco.'],
+    ['PAM','servidor','Módulos de autenticación de Linux. sshd los usa para contraseñas y 2FA (keyboard-interactive).'],
+    ['PLD','cripto','Problema del Logaritmo Discreto: hallar a sabiendo gᵃ mod p. Base de la seguridad de DH.'],
+    ['ProxyJump','cliente','Opción de ~/.ssh/config equivalente a -J: saltar por un bastión.'],
+    ['rsync','herramienta','Sincroniza carpetas transfiriendo solo las diferencias; usa SSH como transporte.'],
+    ['SOCKS','red','Protocolo de proxy genérico. ssh -D crea un proxy SOCKS5 local.'],
+    ['sshd_config','servidor','Configuración del servicio SSH: /etc/ssh/sshd_config. En cada opción gana el primer valor.'],
+    ['sshfs','herramienta','Monta una carpeta remota por SSH como si fuera local (FUSE).'],
+    ['sshuttle','herramienta','VPN transparente sobre SSH: no necesita root en el servidor.'],
+    ['tsocks','herramienta','Obliga a un programa sin soporte de proxy a usar un proxy SOCKS. Alternativa: proxychains4.'],
+    ['tun','red','Interfaz de red virtual de nivel 3. ssh -w crea una en cada extremo.'],
+    ['Túnel local (-L)','túneles','Un puerto de tu PC lleva, a través del sshd, a un destino que ve el servidor.'],
+    ['Túnel inverso (-R)','túneles','Un puerto del servidor lleva, a través de tu cliente ssh, a un destino que ves tú.'],
+    ['X11 forwarding','cliente','Ver en tu escritorio las ventanas de programas que se ejecutan en el servidor (ssh -X).'],
+    ['2FA','seguridad','Doble factor: algo que tienes (clave, móvil) + algo que sabes (contraseña).']];
+  function render(){ const q=$('#glQ').value.trim().toLowerCase(); L.innerHTML=G.filter(g=>!q||g.join(' ').toLowerCase().includes(q)).map(([t,c,d])=>`<div class="card"><small>${c}</small><b>${t}</b><p style="margin:.2em 0 0">${d}</p></div>`).join('')||'<p>Sin resultados.</p>'; }
+  $('#glQ').addEventListener('input',render); render(); })();
+})();
+</script>
+<script src="lab.js"></script>
+</body>
+</html>
