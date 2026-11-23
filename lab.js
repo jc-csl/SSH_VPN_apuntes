@@ -17,7 +17,7 @@ function art(tok,title){ const W=17,H=9,g=Array(W*H).fill(0); let x=8,y=4,h=hash
   const C=' .o+=*BOX@%&#/^'; const rows=[]; for(let r=0;r<H;r++){ let s=''; for(let c=0;c<W;c++) s+=r===4&&c===8?'S':r===y&&c===x?'E':C[Math.min(g[r*W+c],14)]; rows.push('|'+s+'|'); }
   const t=`[${title}]`, l=Math.floor((W-t.length)/2); return ['+'+'-'.repeat(l)+t+'-'.repeat(W-l-t.length)+'+',...rows,'+----[SHA256]-----+'].join('\n'); }
 const ip2n=ip=>ip.split('.').reduce((a,b)=>a*256+(+b),0);
-const inCidr=(ip,c)=>{ const [n,b]=c.split('/'), bits=b==null?32:+b; if(!bits) return true; const m=2**32-2**(32-bits); return Math.floor(ip2n(ip)/2**(32-bits))===Math.floor(ip2n(n)/2**(32-bits))&&m>0; };
+const inCidr=(ip,c)=>{ const [n,b]=c.split('/'), bits=b==null?32:+b; if(!bits) return true; return Math.floor(ip2n(ip)/2**(32-bits))===Math.floor(ip2n(n)/2**(32-bits)); };
 const isIp=s=>/^\d+\.\d+\.\d+\.\d+$/.test(s);
 const WEB={'ifconfig.me':'34.160.111.145','ipinfo.io':'34.117.59.81','ipconfig.io':'104.21.3.14','ifconfig.io':'104.21.3.14','icanhazip.com':'104.16.184.241','example.com':'93.184.215.14'};
 const NAT_AULA='83.45.120.17', AWS_IP='54.234.203.133', SERVER='192.168.8.105';
@@ -189,7 +189,7 @@ function prompt(){ const s=cur(); if(s.sftp) return {sftp:true}; const h=s.home,
 function loc(s,p){ const a=norm(s.cwd,p); const mps=Object.keys(s.M.mounts).sort((x,y)=>y.length-x.length);
   for(const mp of mps) if(a===mp||a.startsWith(mp+'/')){ const mt=s.M.mounts[mp]; return {M:mt.M,p:norm('/',mt.rp+a.slice(mp.length)),u:mt.user,mounted:true}; }
   return {M:s.M,p:a,u:s.user}; }
-function canW(L){ if(L.u==='root') return true; const h=L.M.users[L.u]&&L.M.users[L.u].home; return L.p.startsWith('/tmp')||(h&&(L.p===h||L.p.startsWith(h+'/'))); }
+function canW(L){ if(L.u==='root') return true; const h=L.M.users[L.u]&&L.M.users[L.u].home; return L.p.startsWith('/tmp/')||(h&&(L.p===h||L.p.startsWith(h+'/'))); }
 function canR(L){ if(L.u==='root') return true; if(L.p.startsWith('/root')||/ssh_host_.*_key$/.test(L.p)||L.p==='/etc/shadow') return false; const o=owner(L.M,L.p); return o===L.u||(modeOf(L.M,L.p)&0o004); }
 function readF(L,name){ if(isDir(L.M,L.p)) die(`${name}: ${L.p}: Is a directory`); if(!isFile(L.M,L.p)) die(`${name}: No such file or directory`); if(!canR(L)) die(`${name}: Permission denied`); return L.M.f[L.p]; }
 function writeF(L,c,append,name){ if(isDir(L.M,L.p)) die(`${name}: Is a directory`); if(!isDir(L.M,dirname(L.p))) die(`${name}: No such file or directory`); if(!canW(L)) die(`${name}: Permission denied`);
@@ -220,7 +220,7 @@ async function sshConnect(s,opt,quietBanner){
   const ids=[...opt.ids,...(c.identityfile?[c.identityfile]:[])].map(p=>tilde(s,p));
   const jump=opt.jump||(c.proxyjump&&c.proxyjump!=='none'?c.proxyjump:null);
   let from=s.M;
-  if(jump){ const jm=jump.match(/^(?:([^@]+)@)?([^:]+)(?::(\d+))?$/); const J=await sshConnect(s,{user:jm[1],host:jm[2],port:jm[3],ids:[],o:{}},true); from=J.T; }
+  if(jump){ const jm=jump.match(/^(?:([^@]+)@)?([^:]+)(?::(\d+))?$/); if(!jm) die(`ssh: Could not resolve hostname ${jump}: Name or service not known`); const J=await sshConnect(s,{user:jm[1],host:jm[2],port:jm[3],ids:[],o:{}},true); from=J.T; }
   const r=resolveName(from,host); if(!r) die(`ssh: Could not resolve hostname ${host}: Name or service not known`);
   if(r.web||!r.T||!reach(from,r.T,r.ip)) die(`ssh: connect to host ${host} port ${port}: Connection timed out`);
   const T=r.T; const L=listeners(T).find(l=>l.port===port&&l.name==='sshd');
@@ -313,14 +313,17 @@ function sshArgs(a,prog){ const o={ids:[],L:[],R:[],D:[],o:{},w:null,N:false,f:f
   const need=new Set(['-p','-P','-i','-L','-R','-D','-J','-l','-o','-w','-F','-b','-c','-e','-E','-m','-O','-Q','-S','-W']);
   for(let i=0;i<a.length;i++){ const x=a[i];
     if(o.rest.length&&prog==='ssh'){ o.rest.push(x); continue; }
-    if(/^-[a-zA-Z]/.test(x)&&!o.dest){ let fl=x; if(need.has(fl)){ const v=a[++i]; if(v==null) die(`${prog}: option requires an argument -- ${fl.slice(1)}`);
+    if(/^-[a-zA-Z]/.test(x)&&!o.dest){ let fl=x, v=null;
+      if(x.length>2&&need.has(x.slice(0,2))&&!(x[1]==='p'&&/\D/.test(x.slice(2)))){ fl=x.slice(0,2); v=x.slice(2); } // valor pegado: -p2222, -L8080:…, -oX=y ("-pr" de scp no es un puerto)
+      if(need.has(fl)){ if(v==null) v=a[++i]; if(v==null) die(`${prog}: option requires an argument -- ${fl.slice(1)}`);
         ({'-p':()=>o.port=v,'-P':()=>o.port=v,'-i':()=>o.ids.push(v),'-L':()=>o.L.push(v),'-R':()=>o.R.push(v),'-D':()=>o.D.push(v),'-J':()=>o.jump=v,'-l':()=>o.user=v,'-w':()=>o.w=v,'-o':()=>{ const m=v.match(/^(\w+)\s*[= ]\s*(.*)$/); if(m) o.o[m[1].toLowerCase()]=m[2]; }}[fl]||(()=>{}))(); continue; }
       for(const ch of fl.slice(1)){ if(ch==='N') o.N=true; else if(ch==='f') o.f=true; else if(ch==='X'||ch==='Y') o.X=true; else if(ch==='A') o.A=true; else if(ch==='r') o.r=true; else if(ch==='v') o.v=true; else if(ch==='a'||ch==='z'||ch==='C'||ch==='T'||ch==='t'||ch==='q'||ch==='4') ; else die(`${prog}: illegal option -- ${ch}`); }
       continue; }
     o.rest.push(x); }
   return o; }
 function splitDest(d){ const m=d.match(/^(?:([^@]+)@)?(.+)$/); return {user:m[1]||null,host:m[2]}; }
-function fwdSpec(v,n){ const p=v.split(':'); if(p.length===n+1) return {bind:p[0]==='*'?'0.0.0.0':p[0]==='localhost'?'127.0.0.1':p[0],port:+p[1],dHost:p[2],dPort:+p[3]}; if(p.length===n) return {bind:null,port:+p[0],dHost:p[1],dPort:+p[2]}; die(`Bad forwarding specification '${v}'`); }
+function fwdSpec(v,n){ const p=v.split(':'), f=p.length===n+1?{bind:p[0]==='*'?'0.0.0.0':p[0]==='localhost'?'127.0.0.1':p[0],port:+p[1],dHost:p[2],dPort:+p[3]}:p.length===n?{bind:null,port:+p[0],dHost:p[1],dPort:+p[2]}:null;
+  if(!f||!(f.port>0)||!(f.dPort>0)) die(`Bad forwarding specification '${v}'`); return f; }
 
 /* ════════════════ comandos ════════════════ */
 const C={};
@@ -496,7 +499,7 @@ function cerr(r,host,port,tool){ const T={resolve:{curl:`curl: (6) Could not res
 function webBody(site,ip){ if(site==='ipinfo.io') return `{\n  "ip": "${ip}",\n  ${ip===AWS_IP?`"hostname": "ec2-54-234-203-133.compute-1.amazonaws.com",\n  "city": "Ashburn",\n  "region": "Virginia",\n  "country": "US",\n  "org": "AS14618 Amazon.com, Inc."`:`"city": "Bilbao",\n  "region": "Basque Country",\n  "country": "ES",\n  "org": "AS3352 Telefonica de Espana"`}\n}`; if(site==='example.com') return '<!doctype html><title>Example Domain</title>'; return ip; }
 async function viaSocks(s,spec){ const m=spec.match(/^(?:socks5h?:\/\/)?([^:]+):(\d+)$/); if(!m) die(`curl: (5) Unsupported proxy syntax in '${spec}'`); const r=connect(s.M,m[1],+m[2]);
   if(!r.ok) die(cerr(r,m[1],m[2],'curl')); if(!r.socks) die('curl: (97) Can\'t complete SOCKS5 connection to 0.0.0.0:0. (1)'); if(r.socks.srv.eff.allowtcpforwarding==='no') die(cerr({err:'prohibited'},'','','curl')); return r.socks; }
-function urlOf(u){ const m=u.replace(/^https?:\/\//,'').match(/^([^/:]+)(?::(\d+))?/); return {host:m[1],port:m[2]?+m[2]:/^https/.test(u)?443:80}; }
+function urlOf(u){ const m=u.replace(/^https?:\/\//,'').match(/^([^/:]+)(?::(\d+))?/); if(!m) die('curl: (3) URL rejected: No host part in the URL'); return {host:m[1],port:m[2]?+m[2]:/^https/.test(u)?443:80}; }
 C.curl=async(s,a)=>{ let proxy=null, url=null; for(let i=0;i<a.length;i++){ const x=a[i]; if(x==='--socks5'||x==='--socks5-hostname'||x==='-x'||x==='--proxy') proxy=a[++i]; else if(!x.startsWith('-')) url=x; }
   if(!url) die('curl: try \'curl --help\' for more information'); return doCurl(s,url,proxy?(await viaSocks(s,proxy)).srv:null); };
 function doCurl(s,url,from){ const u=urlOf(url); const r=connect(from||s.M,u.host,u.port); if(!r.ok) die(cerr(r,u.host,u.port,'curl'));
@@ -577,6 +580,7 @@ C['ssh-add']=async(s,a)=>{ const ag=s.agent||(s.agentOn?s.M.agent:null); if(!ag)
 /* ── ssh ── */
 C.ssh=async(s,a,stdin)=>{ const o=sshArgs(a,'ssh'); const d=o.rest[0]; if(!d) die('usage: ssh [-46AaCfGgKkMNnqsTtVvXxYy] [-B bind_interface] [-b bind_address]\n           [-c cipher_spec] [-D [bind_address:]port] [-E log_file]\n           [-i identity_file] [-J destination] [-L address] [-l login_name]\n           [-o option] [-p port] [-R address] [-w local_tun[:remote_tun]] destination [command [argument ...]]');
   const sd=splitDest(d), cmd=o.rest.slice(1).join(' ');
+  [...o.L,...o.R].forEach(v=>fwdSpec(v,3)); o.D.forEach(v=>{ if(!(+v.split(':').pop()>0)) die(`Bad dynamic forwarding specification '${v}'`); }); // como el ssh real: antes de conectar
   if(o.w&&s.user!=='root'){ say('Tunnel device open failed.\nCould not request tunnel forwarding.','e'); }
   const cn=await sshConnect(s,{user:sd.user||o.user,host:sd.host,port:o.port,ids:o.ids,o:o.o,jump:o.jump,X:o.X,A:o.A});
   const T=cn.T, rs=sess(T,cn.user,{x11:o.X&&T.eff.x11forwarding==='yes',agent:o.A&&T.eff.allowagentforwarding==='yes'?(s.agent||(s.agentOn?s.M.agent:null)):null,remote:true,label:sd.host});
@@ -708,7 +712,7 @@ function setup(spec){ E.M={}; E.keys={}; E.stack=[]; E.tuns=[]; E.procs=[]; E.lo
   S.write('pc','/home/alumno/Descargas/labsuser.pem',privText(pem,true),0o644);
   E.stack=[sess(E.M.pc,'alumno')];
   try{ if(spec&&spec.setup) spec.setup(S,E); }catch(e){ return e; }
-  E.hist=[]; E.out=[]; E.seen=[]; E.traffic=[]; E.flags={}; for(const k in E.flags) delete E.flags[k]; A.flags=E.flags; return null; }
+  E.hist=[]; E.out=[]; E.seen=[]; E.traffic=[]; E.flags={}; A.flags=E.flags; return null; }
 
 async function run(line,body){ const s=cur(); const rec={cmd:line,ok:true,m:s.M.name,user:s.user,shape:SHAPE(tokenize(line).filter(t=>!t.op).map(t=>t.v))}; E.hist.push(rec);
   let code=1; try{ code=await runLine(s,line,body); } catch(e){ if(!(e instanceof Fail)) { console.error(e); say('(error interno del simulador: '+e.message+')','e'); } }

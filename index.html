@@ -1943,7 +1943,7 @@ curl ifconfig.me
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
 /* ── tema ── */
 $('#themeBtn').addEventListener('click',()=>{
@@ -2063,7 +2063,7 @@ document.addEventListener('click',e=>{ const a=e.target.closest('a[href^="#"]');
   const isPrime=n=>{ if(n<2) return false; for(let i=2;i*i<=n;i++) if(n%i===0) return false; return true; };
   const v=id=>Number($(id).value.replace(/\D/g,''));
   function calc(){ const p=v('#dhP'), g=v('#dhG'), a=v('#dhA'), b=v('#dhB'); const out=$('#dhOut');
-    if(!p||!g||!a||!b){ out.innerHTML='<div class="card bad">Escribe números enteros positivos.</div>'; return null; }
+    if(![p,g,a,b].every(n=>n>0&&Number.isSafeInteger(n))){ out.innerHTML='<div class="card bad">Escribe números enteros positivos (hasta 15 cifras).</div>'; return null; }
     const warn=isPrime(p)?'':'<div class="card warn" style="grid-column:1/-1">p debería ser primo.</div>';
     const A=mp(g,a,p), B=mp(g,b,p), Sa=mp(B,a,p), Sb=mp(A,b,p);
     out.innerHTML=warn+`<div class="card ok"><b>Alice</b><br>envía A = ${g}<sup>${a}</sup> mod ${p} = <b>${A}</b><br>calcula S = B<sup>a</sup> = ${B}<sup>${a}</sup> mod ${p}<br>S = <span class="big-s">${Sa}</span></div>
@@ -2075,6 +2075,7 @@ document.addEventListener('click',e=>{ const a=e.target.closest('a[href^="#"]');
   $('#dhBig').addEventListener('click',()=>setv(2147483647,7,1000000000+Math.floor(Math.random()*1e9),123456789));
   $('#dhSpy').addEventListener('click',()=>{ const r=calc(); if(!r) return; const {p,g,A}=r, LIM=4e6, t0=performance.now(); let x=1, k=1;
     if(p>2**31){ $('#dhLog').textContent='Para la demo usa primos menores que 2³¹.'; return; }
+    if(g*p>2**53){ $('#dhLog').textContent='Con un g tan grande la demo pierde precisión: usa un g más pequeño.'; return; } // x*g debe caber en un double
     for(k=1;k<=LIM&&k<p;k++){ x=(x*g)%p; if(x===A) break; }
     const ms=Math.round(performance.now()-t0);
     $('#dhLog').textContent=x===A&&k<=LIM?`Probando ${g}^1, ${g}^2, ${g}^3… mod ${p}\n✔ Encontrado: a = ${k} tras ${k.toLocaleString('es')} intentos (${ms} ms).${p<1e6?'\nCon un primo tan pequeño es trivial.':''}`
