@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SSH en la práctica · ASIR</title>
+<script>try{ const t=localStorage.getItem('ssh-theme'); if(t==='dark'||t==='light') document.documentElement.dataset.theme=t; }catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -12,20 +13,20 @@
    Cada ejercicio es una "diapositiva": situación → tareas → solución desplegable con comandos y salida esperada. */
 :root{
   --bg:#f3f5fa; --surface:#ffffff; --surface-2:#eef1f8; --ink:#171c2c; --muted:#596079; --line:#dbe0ec;
-  --accent:#b25f25; --accent-soft:#f6e6d9; --indigo:#3c4fc4; --indigo-soft:#e5e8fb;
-  --ok:#0b8763; --ok-soft:#dcf3ea; --bad:#cc3434; --bad-soft:#fbe3e3; --warn:#b77400; --warn-soft:#fbf0d9;
+  --accent:#a4561f; --accent-soft:#f6e6d9; --on-accent:#fff; --indigo:#3c4fc4; --indigo-soft:#e5e8fb;
+  --ok:#087a59; --ok-soft:#dcf3ea; --bad:#b82a2a; --bad-soft:#fbe3e3; --warn:#946000; --warn-soft:#fbf0d9;
   --code-bg:#121729; --code-ink:#e3e7f5;
   --f-display:"Archivo","Segoe UI",system-ui,sans-serif; --f-body:"Source Sans 3","Segoe UI",system-ui,sans-serif; --f-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
   --r:12px; color-scheme:light;
 }
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
   --bg:#0d111d; --surface:#151a2b; --surface-2:#1c2236; --ink:#e7eaf4; --muted:#a2a9c2; --line:#2b3250;
-  --accent:#e58d52; --accent-soft:#3a2617; --indigo:#93a0ff; --indigo-soft:#232a4f;
+  --accent:#e58d52; --accent-soft:#3a2617; --on-accent:#121729; --indigo:#93a0ff; --indigo-soft:#232a4f;
   --ok:#3dcc9c; --ok-soft:#123327; --bad:#ff7070; --bad-soft:#3a1a1d; --warn:#f0b443; --warn-soft:#382a10;
   --code-bg:#0a0d17; --code-ink:#e3e7f5; color-scheme:dark; }}
 :root[data-theme="dark"]{
   --bg:#0d111d; --surface:#151a2b; --surface-2:#1c2236; --ink:#e7eaf4; --muted:#a2a9c2; --line:#2b3250;
-  --accent:#e58d52; --accent-soft:#3a2617; --indigo:#93a0ff; --indigo-soft:#232a4f;
+  --accent:#e58d52; --accent-soft:#3a2617; --on-accent:#121729; --indigo:#93a0ff; --indigo-soft:#232a4f;
   --ok:#3dcc9c; --ok-soft:#123327; --bad:#ff7070; --bad-soft:#3a1a1d; --warn:#f0b443; --warn-soft:#382a10;
   --code-bg:#0a0d17; --code-ink:#e3e7f5; color-scheme:dark; }
 
@@ -36,6 +37,7 @@ h1,h2,h3,h4{font-family:var(--f-display);line-height:1.15;text-wrap:balance;marg
 h2{font-size:1.75rem;font-weight:800;letter-spacing:-.01em}
 h3{font-size:1.15rem;font-weight:700}
 p{margin:0 0 .8em}
+p,li{text-wrap:pretty}
 a{color:var(--indigo)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
 code,kbd{font-family:var(--f-mono);font-size:.88em}
@@ -57,9 +59,10 @@ th{font-family:var(--f-display);font-weight:700;font-size:.92em;background:var(-
 .topbar .sp{flex:1}
 .btn{font:600 .95rem var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:.45em .9em;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:.45em;text-decoration:none}
 .btn:hover{border-color:var(--accent)}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .btn.small{font-size:.85rem;padding:.3em .7em}
 .btn[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.toc-btn{display:none}
 .layout{display:grid;grid-template-columns:280px minmax(0,1fr)}
 .sidebar{position:sticky;top:57px;height:calc(100vh - 57px);overflow:auto;padding:18px 14px 40px 20px;border-right:1px solid var(--line);font-size:.92rem}
 .sidebar ol{list-style:none;margin:0;padding:0}
@@ -133,6 +136,7 @@ pre .cf{color:#ffb86b;font-weight:600}
 pre .add{color:#9ece6a} pre .del{color:#ff7a90}
 pre.txt{background:var(--surface-2);color:var(--ink);border:1px solid var(--line)}
 pre.txt .cf{color:var(--bad)}
+pre.txt .c{color:var(--muted)}
 .codewrap{position:relative}
 .codewrap .copy{position:absolute;top:8px;right:8px;z-index:2;background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.2)}
 .legend-code{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:.88rem;color:var(--muted);margin:.3em 0}
@@ -149,7 +153,7 @@ pre.txt .cf{color:var(--bad)}
 .hero .meta{font-size:.95rem;color:#aab0d6;margin-top:1.2em}
 .hero .btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:1.4em}
 .hero .btn{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.25)}
-.hero .btn.primary{background:var(--accent);border-color:var(--accent)}
+.hero .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .hero canvas{position:absolute;right:-30px;top:-10px;width:min(540px,60%);height:auto;opacity:.5;pointer-events:none}
 .hero .inner{position:relative;z-index:1}
 .logos-main{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-top:1.4em}
@@ -166,7 +170,7 @@ pre.txt .cf{color:var(--bad)}
 .units small{display:block;color:var(--muted);margin-top:.2em}
 .exindex{columns:3 260px;column-gap:22px;font-size:.93rem}
 .exindex .grp{break-inside:avoid;margin-bottom:14px}
-.exindex h4{font:700 .82rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin:0 0 .3em}
+.exindex h3{font:700 .82rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin:0 0 .3em}
 .exindex a{display:flex;gap:.5em;text-decoration:none;color:var(--ink);padding:1px 0;line-height:1.35}
 .exindex a b{color:var(--muted);min-width:1.8em;text-align:right;font-variant-numeric:tabular-nums}
 .exindex a:hover{color:var(--accent)}
@@ -174,7 +178,7 @@ pre.txt .cf{color:var(--bad)}
 /* mapa y glosario */
 .cmap td:first-child{white-space:nowrap}
 .chip{display:inline-block;font:600 .78rem var(--f-mono);padding:.08em .5em;border-radius:6px;background:var(--surface-2);color:var(--ink);text-decoration:none;margin:1px 2px}
-.chip:hover{background:var(--accent);color:#fff}
+.chip:hover{background:var(--accent);color:var(--on-accent)}
 .gl-search{font:500 1rem var(--f-body);padding:.6em .9em;border:1px solid var(--line);border-radius:999px;width:min(420px,100%);background:var(--surface);color:var(--ink)}
 .gl{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;margin-top:12px}
 .gl .card b{font-family:var(--f-display)}
@@ -250,6 +254,8 @@ body.lab-on{overflow:hidden}
   .lab-top{flex-wrap:wrap}
   .layout{grid-template-columns:1fr}
   .sidebar{display:none}
+  .toc-btn{display:inline-flex}
+  body.toc-on .sidebar{display:block;position:fixed;top:57px;left:0;bottom:0;z-index:30;width:min(320px,86vw);height:auto;background:var(--surface);box-shadow:0 12px 32px rgba(10,14,30,.28)}
   .cols,.cols.wide-l,.cols.wide-r{grid-template-columns:1fr}
   .cols4,.zones,.arrows,.simgrid{grid-template-columns:repeat(2,1fr)}
   .cols3{grid-template-columns:1fr 1fr}
@@ -260,7 +266,7 @@ body.lab-on{overflow:hidden}
 
 /* ── propios de la web de SSH ── */
 .hero canvas{opacity:.4}
-.prose li code,.callout code,.card code,.goal code,.lab-note code{white-space:normal}
+.prose li code,.callout code,.card code,.goal code,.lab-note code,p code{white-space:normal}
 pre .g{color:#ff9e64;font-weight:600}
 .lab-term .ps.rm{color:#e0af68} .lab-term .ps.rm b{color:#e0af68}
 .widget{border:2px solid var(--indigo-soft);border-radius:16px;padding:16px;background:var(--surface);min-width:0}
@@ -327,11 +333,12 @@ pre .g{color:#ff9e64;font-weight:600}
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#inicio"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="var(--accent)"/><rect x="8" y="12" width="10" height="7" rx="1.5" fill="#fff"/><path d="M10 12v-2.2a3 3 0 0 1 6 0V12" stroke="#fff" stroke-width="2" fill="none"/></svg>SSH en la práctica</a>
+  <a class="brand" href="#inicio"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="var(--accent)"/><rect x="8" y="12" width="10" height="7" rx="1.5" fill="var(--on-accent)"/><path d="M10 12v-2.2a3 3 0 0 1 6 0V12" stroke="var(--on-accent)" stroke-width="2" fill="none"/></svg>SSH en la práctica</a>
   <span class="sp"></span>
-  <button class="btn" id="solBtn" type="button" aria-pressed="false" title="Abrir o cerrar todas las soluciones">✓ <span class="hide-s">Soluciones</span></button>
-  <button class="btn" id="themeBtn" type="button" title="Cambiar tema claro/oscuro">◐ <span class="hide-s">Tema</span></button>
-  <button class="btn primary" id="presBtn" type="button" title="Tecla P">▶ <span class="hide-s">Modo presentación</span></button>
+  <button class="btn toc-btn" id="tocBtn" type="button" aria-controls="toc" aria-expanded="false" aria-label="Índice">☰ <span class="hide-s">Índice</span></button>
+  <button class="btn" id="solBtn" type="button" aria-pressed="false" aria-label="Soluciones" title="Abrir o cerrar todas las soluciones">✓ <span class="hide-s">Soluciones</span></button>
+  <button class="btn" id="themeBtn" type="button" aria-label="Cambiar tema" title="Cambiar tema claro/oscuro">◐ <span class="hide-s">Tema</span></button>
+  <button class="btn primary" id="presBtn" type="button" aria-label="Modo presentación" title="Tecla P">▶ <span class="hide-s">Modo presentación</span></button>
 </header>
 
 <div class="layout">
@@ -356,6 +363,8 @@ pre .g{color:#ff9e64;font-weight:600}
     </div>
     <p class="meta">Centro San Luis · CFGS ASIR · curso 2026-27 · Profesor: Juan Carlos San Román</p>
   <p class="web-online" style="margin:.8em 0 0;font-size:.95rem">🌐 Versión online (GitHub Pages): <a href="https://jc-csl.github.io/ssh/" style="color:#f3b183;font-weight:700">jc-csl.github.io/ssh</a></p>
+    <p class="web-online" style="margin:.6em 0 0;font-size:.95rem">💾 Para tenerla en tu disco y usarla sin conexión, clona el repositorio:</p>
+    <div class="codewrap" style="max-width:720px"><pre class="sh" style="border:1px solid rgba(255,255,255,.2)"><code>git clone https://github.com/jc-csl/ssh.git   # después abre ssh/index.html</code></pre></div>
     <div class="ia-decl"><img src="img/ia-verde.png" alt="Semáforo de uso de IA: verde, permitido" width="149" height="200"><div><b>Declaración de uso de IA</b> · Guía de uso de la IA en el aula, Centro San Luis (nivel verde). Este material es una adaptación de los apuntes propios del profesorado ("Tutorial completo de SSH" I y II); se ha utilizado IA para la redacción de los ejercicios, el formateo, los esquemas interactivos y el simulador, con revisión y validación del profesorado.</div></div>
   </div>
 </section>
@@ -1949,7 +1958,17 @@ const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'
 $('#themeBtn').addEventListener('click',()=>{
   const r=document.documentElement, dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
   r.dataset.theme=dark?'light':'dark'; drawTun();
+  try{ localStorage.setItem('ssh-theme',r.dataset.theme); }catch(e){}
 });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>drawTun());
+
+/* ── índice en móvil (cajón) ── */
+const tocBtn=$('#tocBtn');
+function setToc(on){ document.body.classList.toggle('toc-on',on); tocBtn.setAttribute('aria-expanded',on); }
+tocBtn.addEventListener('click',()=>{ const on=!document.body.classList.contains('toc-on'); setToc(on); if(on){ const a=$('#toc a.on')||$('#toc a'); if(a) a.focus(); } });
+$('#toc').addEventListener('click',e=>{ if(e.target.closest('a')) setToc(false); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&document.body.classList.contains('toc-on')){ setToc(false); tocBtn.focus(); } });
+matchMedia('(min-width:981px)').addEventListener('change',e=>{ if(e.matches) setToc(false); });
 
 /* ── numeración de ejercicios, niveles e índice ── */
 const LV={1:['básico','ok'],2:['medio','warn'],3:['avanzado','bad']};
@@ -1958,7 +1977,7 @@ $$('section.ex').forEach((s,i)=>{ const n=i+1; s.dataset.n=n; const k=s.querySel
   s.dataset.title=`Ej ${n} · ${s.dataset.title}`; });
 (function exIndex(){ let h='', open=false;
   $$('main > section').forEach(s=>{
-    if(s.dataset.unit){ if(open) h+='</div>'; h+=`<div class="grp"><h4>${s.dataset.unit} · ${s.dataset.title.replace(/^Unidad \d+ · /,'')}</h4>`; open=true; }
+    if(s.dataset.unit){ if(open) h+='</div>'; h+=`<div class="grp"><h3>${s.dataset.unit} · ${s.dataset.title.replace(/^Unidad \d+ · /,'')}</h3>`; open=true; }
     else if(s.classList.contains('ex')){ const lv=LV[s.dataset.level]||LV[1]; h+=`<a href="#${s.id}"><b>${s.dataset.n}</b><span>${s.dataset.title.replace(/^Ej \d+ · /,'')} <span class="pill ${lv[1]}" style="font-size:.6rem">${lv[0][0].toUpperCase()}</span></span></a>`; } });
   if(open) h+='</div>'; $('#exIndex').innerHTML=h; })();
 
@@ -2037,7 +2056,10 @@ document.addEventListener('click',e=>{ const a=e.target.closest('a[href^="#"]');
     g.font='600 13px JetBrains Mono, monospace'; g.textAlign='center';
     pk.forEach(p=>{ const x=250+(p.x+t*(1+p.lane*.3))%290, y=174+p.lane*90; g.fillStyle='rgba(21,26,43,.9)'; g.fillRect(x-22,y-15,44,22); g.fillStyle='#ffb86b'; g.fillText(p.txt,x,y+1); });
     g.fillStyle='rgba(61,204,156,.95)'; g.font='800 40px Archivo, sans-serif'; g.fillText('🔒',470,110);
-    t+=.6; if(!RM) requestAnimationFrame(draw); }
+    t+=.6; if(!RM&&vis) requestAnimationFrame(draw); }
+  // solo se anima mientras la portada está en pantalla (no al hacer scroll ni en otra diapositiva del modo presentación)
+  let vis=!('IntersectionObserver' in window);
+  if(!vis) new IntersectionObserver(([e])=>{ const was=vis; vis=e.isIntersecting; if(vis&&!was&&!RM) requestAnimationFrame(draw); }).observe(c);
   draw(); })();
 
 /* ── DH: pintura ── */

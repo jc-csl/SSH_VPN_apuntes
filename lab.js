@@ -915,7 +915,7 @@ document.body.insertAdjacentHTML('beforeend',`
 </div>`);
 const In=$('#labIn'), Out=$('#labOut'), Term=$('#labTerm');
 EX.forEach((s,i)=>{ const b=document.createElement('button'); b.type='button'; b.className='btn lab-open'; b.innerHTML='🧪 Practicar en el laboratorio'; b.addEventListener('click',()=>open(i)); s.insertBefore(b,s.querySelector('details.sol')); });
-const tb=document.createElement('button'); tb.type='button'; tb.className='btn'; tb.title='Un ejercicio por página con terminal para practicar'; tb.innerHTML='🧪 <span class="hide-s">Laboratorio</span>';
+const tb=document.createElement('button'); tb.type='button'; tb.className='btn'; tb.title='Un ejercicio por página con terminal para practicar'; tb.innerHTML='🧪 <span class="hide-s">Laboratorio</span>'; tb.setAttribute('aria-label','Laboratorio');
 tb.addEventListener('click',()=>{ let k=0, bd=1e9; EX.forEach((s,i)=>{ const d=Math.abs(s.getBoundingClientRect().top); if(d<bd){ bd=d; k=i; } }); open(k); });
 $('#solBtn').before(tb);
 
@@ -924,8 +924,12 @@ function fresh(id){ const e=Env(); const err=e.setup(SPECS[id]); e.ih=[]; e.res=
   const w=`<span class="m"># Laboratorio: escribe los comandos como en una terminal real. "help" muestra lo disponible. Las contraseñas no se ven al escribirlas (como en Linux).\n</span>`;
   e.html=err?w+`<span class="e">Error al preparar el ejercicio: ${esc(err.message)}\n</span>`:w; if(err) console.error(err); return e; }
 function prompt(){ const p=env.prompt(); if(p.sftp) return '<span class="ps">sftp&gt;</span> '; return `<span class="${p.remote?'ps rm':'ps'}">${esc(p.user)}@${esc(p.host)}:<b>${esc(p.path)}</b>${p.root?'#':'$'}</span> `; }
+let shown=null, shownLen=0; // qué terminal y cuánto HTML hay ya en #labOut
 function flush(){ for(const o of env.takeOut()) env.html+=o.c?`<span class="${o.c}">${esc(o.s)}</span>`:esc(o.s);
-  if(env.E.clearReq){ env.html=''; env.E.clearReq=false; } Out.innerHTML=env.html; Term.scrollTop=Term.scrollHeight; }
+  if(env.E.clearReq){ env.html=''; env.E.clearReq=false; }
+  // solo se añade lo nuevo: reescribirlo todo haría que el lector de pantalla (aria-live) releyera el historial
+  if(shown===env&&env.html.length>=shownLen) Out.insertAdjacentHTML('beforeend',env.html.slice(shownLen)); else Out.innerHTML=env.html;
+  shown=env; shownLen=env.html.length; Term.scrollTop=Term.scrollHeight; }
 function setPs(){ $('#labPs').innerHTML=here?'<span class="ps">&gt;</span> ':busy?'':prompt(); }
 function open(i){ if(pend){ const p=pend; pend=null; In.type='text'; p.res(null); }
   cur=(i+EX.length)%EX.length; const s=EX[cur], id=s.id, spec=SPECS[id]||{};
@@ -938,9 +942,12 @@ function open(i){ if(pend){ const p=pend; pend=null; In.type='text'; p.res(null)
   $('#labEx').replaceChildren(st,res); $('#labEx').scrollTop=0;
   $('#labNote').innerHTML=spec.note?'<b>Punto de partida.</b> '+spec.note:'';
   flush(); setPs();
-  document.body.classList.add('lab-on'); $('#lab').hidden=false; history.replaceState(null,'','#lab-'+id);
+  setInert(true); document.body.classList.add('lab-on'); $('#lab').hidden=false; history.replaceState(null,'','#lab-'+id);
   if(env.E.edit) showEd(); else In.focus(); }
-function close(){ if(cur<0) return; $('#lab').hidden=true; document.body.classList.remove('lab-on'); const s=EX[cur]; history.replaceState(null,'','#'+s.id); s.scrollIntoView({block:'start'}); }
+// mientras el laboratorio está abierto, la página de debajo no recibe foco (Tab no se escapa)
+function setInert(on){ for(const el of document.body.children) if(el.id!=='lab') el.inert=on; }
+function close(){ if(cur<0) return; setInert(false); $('#lab').hidden=true; document.body.classList.remove('lab-on'); const s=EX[cur]; history.replaceState(null,'','#'+s.id); s.scrollIntoView({block:'start'});
+  const b=s.querySelector('.lab-open'); if(b) b.focus({preventScroll:true}); }
 async function exec(line,body){ const e=env; busy=true; setPs(); try{ await e.run(line,body); } finally{ busy=false; }
   if(e!==env) return; flush(); setPs(); if(env.E.edit) showEd(); else In.focus(); }
 function showEd(){ const ed=env.E.edit; $('#labEdT').textContent=ed.title; $('#labEdTa').value=ed.text; $('#labEd').hidden=false; In.disabled=true; $('#labEdTa').focus(); $('#labEdTa').setSelectionRange(0,0); $('#labEdTa').scrollTop=0; }
