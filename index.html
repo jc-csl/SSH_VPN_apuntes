@@ -208,6 +208,10 @@ body.present .pres-ui{display:flex;position:fixed;left:0;right:0;bottom:0;z-inde
 /* ── laboratorio (lab.js): un ejercicio por página + terminal simulada ── */
 .lab-open{margin-top:1em;border-color:var(--indigo);color:var(--indigo)}
 body.lab-on{overflow:hidden}
+/* el laboratorio se lee mejor más grande (equivale a un zoom del 120 %); en pantallas estrechas un poco menos para no desbordar */
+html:has(body.lab-on){font-size:120%}
+@media (max-width:700px){ html:has(body.lab-on){font-size:108%} }
+.lab-title{min-width:0;flex:1 1 auto} .lab-top .btn{flex:none}
 .lab{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column}
 .lab[hidden]{display:none}
 .lab-top{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--surface)}
@@ -1352,7 +1356,8 @@ exit</code></pre></div>
         <tr><td><code>-J</code></td><td>Salto por un bastión.</td></tr>
       </table></div>
       <div class="callout copper"><b>Sin <code>-N -f</code></b>, <code>ssh -L …</code> abre además una shell en el servidor y el túnel dura lo que dure esa sesión: tendrías que probar desde <b>otra terminal</b>.</div>
-      <div class="callout"><b>Cerrar un túnel en segundo plano:</b> <code>pkill -f "ssh -L 8080"</code> (o <code>ps aux | grep ssh</code> y <code>kill PID</code>).</div>
+      <div class="callout"><b>Cerrar un túnel en segundo plano:</b> <code>pkill -f "ssh -L 8080"</code> (o <code>ps aux | grep ssh</code> y <code>kill PID</code>). El <code>-f</code> es obligatorio: sin él, <code>pkill</code> compara el texto solo con el <b>nombre</b> del proceso (<code>ssh</code>), no encuentra nada y no avisa. Con <code>-f</code> el texto tiene que aparecer tal cual en la orden: un túnel lanzado con <code>-fNL 8080:…</code> se cierra con <code>pkill -f "8080:"</code>. <code>ps</code> sin opciones no muestra los <code>ssh -f</code>, porque se separan de la terminal: usa <code>ps aux</code> o <code>pgrep -af ssh</code>.</div>
+      <div class="callout warn"><b>Juntar opciones:</b> las que no llevan valor se pueden agrupar (<code>-fN</code>), y la que lleva valor (<code>-L</code>, <code>-R</code>, <code>-D</code>, <code>-p</code>) va <b>la última</b> del grupo: <code>ssh -fNL 8081:10.10.0.20:80 server_aula</code>. Al revés, <code>-LfN 8081:…</code> falla con <i>Bad local forwarding specification 'fN'</i>, porque <code>-L</code> se queda con lo que lleva pegado. Las opciones también pueden ir tras el destino (<code>ssh server_aula -fN -L 8081:…</code>), pero no tras la orden remota.</div>
     </div>
   </div>
 </section>
@@ -1392,7 +1397,8 @@ exit</code></pre></div>
       </ol>
       <div class="cmds"><span>Comandos</span><code>nc -vz</code><code>ssh -L -N -f</code><code>ss -tln</code><code>mysql</code><code>pkill -f</code></div>
     </div>
-    <div class="stack"><div class="callout"><b>"localhost" en <code>-L 8080:localhost:3306</code></b> lo interpreta el <b>servidor</b>: es él quien abre la conexión final.</div>
+    <div class="stack"><div class="callout"><b>Servidor remoto:</b> <code>192.168.8.105</code>. Puedes escribir la IP (<code>alumno@192.168.8.105</code>) o el atajo <code>server_aula</code>: apuntan al mismo equipo.</div>
+      <div class="callout"><b>"localhost" en <code>-L 8080:localhost:3306</code></b> lo interpreta el <b>servidor</b>: es él quien abre la conexión final.</div>
       <div class="callout warn"><b><code>mysql -h localhost</code> no usa TCP</b> sino el socket Unix local, e ignora <code>-P</code>. Escribe <code>-h 127.0.0.1</code>.</div></div>
   </div>
   <details class="sol"><summary>Solución</summary>
@@ -1417,12 +1423,13 @@ pkill -f "ssh -L 8080"             # cerrar el túnel</code></pre></div>
       <ol class="goal">
         <li>Abre <code>-R 9090:localhost:80</code> contra el servidor y prueba <code>curl 192.168.8.105:9090</code> desde la red: ¿funciona?</li>
         <li>Comprueba que <b>dentro</b> del servidor (<code>curl localhost:9090</code>) sí funciona. ¿Por qué?</li>
-        <li>Activa <code>GatewayPorts yes</code> en el servidor, reinicia y <b>vuelve a crear</b> el túnel.</li>
+        <li>Activa <code>GatewayPorts yes</code> en el servidor, reinicia y <b>vuelve a crear</b> el túnel. (También vale <code>GatewayPorts clientspecified</code>, pero entonces la dirección la eliges tú: <code>-R 0.0.0.0:9090:localhost:80</code>.)</li>
         <li>Ahora sí: <code>curl 192.168.8.105:9090</code> muestra tu demo.</li>
       </ol>
       <div class="cmds"><span>Comandos</span><code>ssh -R -N -f</code><code>curl</code><code>sudo nano</code><code>sudo systemctl restart ssh</code></div>
     </div>
-    <div class="stack"><div class="callout"><b>En el laboratorio</b> tu PC hace de compañero: <code>curl 192.168.8.105:9090</code> entra por la red, igual que lo haría otro equipo del aula.</div>
+    <div class="stack"><div class="callout"><b>Servidor remoto:</b> <code>192.168.8.105</code>. Puedes escribir la IP (<code>alumno@192.168.8.105</code>) o el atajo <code>server_aula</code>: apuntan al mismo equipo.</div>
+      <div class="callout"><b>En el laboratorio</b> tu PC hace de compañero: <code>curl 192.168.8.105:9090</code> entra por la red, igual que lo haría otro equipo del aula.</div>
       <div class="callout warn"><b>Exponer un puerto a todo el mundo</b> tiene riesgos: ciérralo al acabar (<code>pkill -f "ssh -R 9090"</code>).</div></div>
   </div>
   <details class="sol"><summary>Solución</summary>

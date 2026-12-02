@@ -94,7 +94,7 @@ function parse(line){ const T=tokenize(line), groups=[]; let g={prev:';',pipe:[]
     if(!t.op){ c.argv.push(t); continue; }
     if(t.op==='>'||t.op==='>>'){ const n=T[++i]; if(n&&!n.op) c.out={path:n,append:t.op==='>>'}; continue; }
     if(t.op==='2>'){ i++; continue; } if(t.op==='2>&1') continue;
-    if(t.op==='<<'){ i++; c.here=true; continue; }
+    if(t.op==='<<'){ const n=T[++i]; c.here=n&&n.q?'q':true; continue; }
     if(t.op==='|'){ endCmd(); continue; }
     endCmd(); groups.push(g); g={prev:t.op==='&'?';':t.op,pipe:[]}; }
   endCmd(); groups.push(g);
@@ -105,12 +105,12 @@ const SHAPE=a=>{ const x=a[0]==='sudo'?a.slice(1):a; return (x[0]||'')+(x[1]&&/^
 /* ════════════════ mundo ════════════════ */
 function Env(){
 const E={M:{},keys:{},stack:[],out:[],hist:[],logins:[],procs:[],tuns:[],pid:2400,edit:null,answers:null,asker:null,cap:null,clearReq:false,otp:[],traffic:[],seen:[],flags:{}};
-const out=(s,c)=>{ if(E.cap){ E.cap.push(s); return; } E.out.push({s,c}); };
+const out=(s,c)=>{ if(E.cap&&(c!=='e'||E.capAll)){ E.cap.push(s); return; } E.out.push({s,c}); };
 const say=(s,c)=>{ if(s!=null) out(String(s).endsWith('\n')?s:s+'\n',c); };
-async function ask(text,hidden){ out(text,'');
+async function ask(text,hidden){ E.out.push({s:text,c:''});
   let v; if(E.answers){ v=E.answers.length?E.answers.shift():null; if(v==='@code'){ const o=E.otp.find(o=>!o.used); v=o?o.code:''; } } else if(E.asker){ v=await E.asker(text,hidden); } else v=null;
-  if(v==null){ out('^C\n'); throw new Fail(''); }
-  if(E.answers) out((hidden?'':v)+'\n'); return v; }
+  if(v==null){ E.out.push({s:'^C\n',c:''}); throw new Fail(''); }
+  if(E.answers) E.out.push({s:(hidden?'':v)+'\n',c:''}); return v; }
 
 function machine(name,o){ const M={name,host:o.host,ips:o.ips,pub:o.pub||null,inet:o.inet!==false,iface:o.iface||'eth0',gw:o.gw||null,os:o.os||'Ubuntu 22.04.5 LTS',
   users:o.users,f:{},d:new Set(['/']),mode:{},pkgs:new Set(o.pkgs||[]),svc:o.svc||[],sysctl:{'net.ipv4.ip_forward':'0'},links:{},routes:[],nat:[],mounts:{},sshdUp:o.sshd!==false,eff:null,agent:null,hostTok:'H'+rnd(23)};
@@ -191,11 +191,13 @@ function prompt(){ const s=cur(); if(s.sftp) return {sftp:true}; const h=s.home,
 function loc(s,p){ const a=norm(s.cwd,p); const mps=Object.keys(s.M.mounts).sort((x,y)=>y.length-x.length);
   for(const mp of mps) if(a===mp||a.startsWith(mp+'/')){ const mt=s.M.mounts[mp]; return {M:mt.M,p:norm('/',mt.rp+a.slice(mp.length)),u:mt.user,mounted:true}; }
   return {M:s.M,p:a,u:s.user}; }
+// un directorio 700 de otro usuario (p. ej. /etc/wireguard de root) impide llegar a lo que hay dentro
+function dirOk(L){ for(let d=dirname(L.p);d!=='/';d=dirname(d)){ const m=L.M.mode[d]; if(m!=null&&owner(L.M,d)!==L.u&&!(m&0o005)) return false; } return true; }
 function canW(L){ if(L.u==='root') return true; const h=L.M.users[L.u]&&L.M.users[L.u].home; return L.p.startsWith('/tmp/')||(h&&(L.p===h||L.p.startsWith(h+'/'))); }
-function canR(L){ if(L.u==='root') return true; if(L.p.startsWith('/root')||/ssh_host_.*_key$/.test(L.p)||L.p==='/etc/shadow') return false; const o=owner(L.M,L.p); return o===L.u||(modeOf(L.M,L.p)&0o004); }
+function canR(L){ if(L.u==='root') return true; if(L.p.startsWith('/root')||/ssh_host_.*_key$/.test(L.p)||L.p==='/etc/shadow') return false; if(!dirOk(L)) return false; const o=owner(L.M,L.p); return o===L.u||(modeOf(L.M,L.p)&0o004); }
 function readF(L,name){ if(isDir(L.M,L.p)) die(`${name}: ${L.p}: Is a directory`); if(!isFile(L.M,L.p)) die(`${name}: No such file or directory`); if(!canR(L)) die(`${name}: Permission denied`); return L.M.f[L.p]; }
 function writeF(L,c,append,name){ if(isDir(L.M,L.p)) die(`${name}: Is a directory`); if(!isDir(L.M,dirname(L.p))) die(`${name}: No such file or directory`); if(!canW(L)) die(`${name}: Permission denied`);
-  wr(L.M,L.p,(append&&isFile(L.M,L.p)?L.M.f[L.p]:'')+c); }
+  const neu=!isFile(L.M,L.p); wr(L.M,L.p,(append&&!neu?L.M.f[L.p]:'')+c,neu?0o666&~(L.M.umask??0o022):null); }
 
 /* ── claves ── */
 function newKey(type,comment,pass,bits){ const tok='K'+rnd(23); E.keys[tok]={type,comment,pass:pass||'',bits:bits||(type==='rsa'?3072:256)}; return tok; }
@@ -314,7 +316,8 @@ function banner(T){ say(`Welcome to ${T.os} (GNU/Linux ${T.name.startsWith('aws'
 function sshArgs(a,prog){ const o={ids:[],L:[],R:[],D:[],o:{},w:null,N:false,f:false,X:false,A:false,jump:null,port:null,user:null,rest:[],r:false,v:false};
   const need=new Set(['-p','-P','-i','-L','-R','-D','-J','-l','-o','-w','-F','-b','-c','-e','-E','-m','-O','-Q','-S','-W']);
   for(let i=0;i<a.length;i++){ const x=a[i];
-    if(o.rest.length&&prog==='ssh'){ o.rest.push(x); continue; }
+    // ssh real: tras el destino vuelve a leer opciones (ssh host -fN -L …); lo primero que no es opción empieza la orden remota
+    if(prog==='ssh'&&(o.rest.length>1||(o.rest.length===1&&(o.cmd||!/^-./.test(x)||x==='--')))){ if(x==='--'&&!o.cmd){ o.cmd=true; continue; } o.cmd=true; o.rest.push(x); continue; }
     if(/^-[a-zA-Z]/.test(x)&&!o.dest){ let fl=x, v=null;
       if(x.length>2&&need.has(x.slice(0,2))&&!(x[1]==='p'&&/\D/.test(x.slice(2)))){ fl=x.slice(0,2); v=x.slice(2); } // valor pegado: -p2222, -L8080:…, -oX=y ("-pr" de scp no es un puerto)
       const setv=(fl,v)=>({'-p':()=>o.port=v,'-P':()=>o.port=v,'-i':()=>o.ids.push(v),'-L':()=>o.L.push(v),'-R':()=>o.R.push(v),'-D':()=>o.D.push(v),'-J':()=>o.jump=v,'-l':()=>o.user=v,'-w':()=>o.w=v,'-o':()=>{ const m=v.match(/^(\w+)\s*[= ]\s*(.*)$/); if(m) o.o[m[1].toLowerCase()]=m[2]; }}[fl]||(()=>{}))();
@@ -328,29 +331,40 @@ function sshArgs(a,prog){ const o={ids:[],L:[],R:[],D:[],o:{},w:null,N:false,f:f
     o.rest.push(x); }
   return o; }
 function splitDest(d){ const m=d.match(/^(?:([^@]+)@)?(.+)$/); return {user:m[1]||null,host:m[2]}; }
-function fwdSpec(v,n){ const p=v.split(':'), f=p.length===n+1?{bind:p[0]==='*'?'0.0.0.0':p[0]==='localhost'?'127.0.0.1':p[0],port:+p[1],dHost:p[2],dPort:+p[3]}:p.length===n?{bind:null,port:+p[0],dHost:p[1],dPort:+p[2]}:null;
-  if(!f||!(f.port>0)||!(f.dPort>0)) die(`Bad forwarding specification '${v}'`); return f; }
+function fwdSpec(v,n,kind){ const p=v.split(':'), f=p.length===n+1?{bind:p[0]==='*'?'0.0.0.0':p[0]==='localhost'?'127.0.0.1':p[0],port:+p[1],dHost:p[2],dPort:+p[3]}:p.length===n?{bind:null,port:+p[0],dHost:p[1],dPort:+p[2]}:null;
+  if(!f||!(f.port>0)||!(f.dPort>0)) die(`Bad ${kind||'local'} forwarding specification '${v}'`+(FLAGS.test(v)?`\n(Simulador) -${kind==='remote'?'R':'L'} se queda con lo que lleva pegado ("${v}") como especificación. Junta delante las opciones sin valor (-${v}${kind==='remote'?'R':'L'} 8081:…) o sepáralas (-${v.split('').join(' -')} -${kind==='remote'?'R':'L'} 8081:…).`:'')); return f; }
+const FLAGS=/^[fNTqCvAXYgnkKstxy46]+$/; // opciones de ssh que no llevan valor
 
 /* ════════════════ comandos ════════════════ */
 const C={};
 async function runLine(s,line,stdin){ // ejecuta una línea en la sesión s; devuelve código de salida
   line=line.replace(/eval\s+["']?\$\(\s*ssh-agent(?:\s+-s)?\s*\)["']?/g,'ssh-agent --eval').replace(/eval\s+`ssh-agent(?:\s+-s)?`/g,'ssh-agent --eval');
-  let code=0;
+  if(line.includes('$(')) line=await subst(s,line,false);
+  let code=0; const pipe0=E.pipe;
   for(const g of parse(line)){ if(g.prev==='&&'&&code!==0) continue; if(g.prev==='||'&&code===0) continue;
-    let input=stdin; code=0;
+    let input=stdin; code=0; E.pipe=g.pipe.map(c=>c.argv.map(t=>t.v).join(' ')); E.pipeBase=E.pid; E.pid+=g.pipe.length;
     for(let i=0;i<g.pipe.length;i++){ const c=g.pipe[i], last=i===g.pipe.length-1, buf=(!last||c.out)?[]:null;
       const prev=E.cap; if(buf) E.cap=buf;
-      try{ code=await runCmd(s,c.argv,c.here?stdin:input); }
+      try{ code=await runCmd(s,c.argv,c.here?(c.here===true&&stdin&&stdin.includes('$(')?await subst(s,stdin,true):stdin):input); }
       finally{ E.cap=prev; }
       input=buf?buf.join(''):'';
-      if(c.out){ try{ const p=expand(s,c.out.path)[0]; writeF(loc(s,p),input,c.out.append,`bash: ${p}`); }catch(e){ if(!(e instanceof Fail)) throw e; say(e.message,'e'); code=1; } input=''; } }
+      if(c.out){ try{ const p=expand(s,c.out.path)[0]; if(p!=='/dev/null') writeF(loc(s,p),input,c.out.append,`bash: ${p}`); }catch(e){ if(!(e instanceof Fail)) throw e; say(e.message,'e'); code=1; } input=''; } }
   }
-  return code; }
+  E.pipe=pipe0; E.rc=code; return code; }
 function expand(s,t){ if(t.q&&t.q.includes("'")&&!t.q.includes('"')) return [t.v];
-  let v=t.v.replace(/\$\{?(HOME|USER|DISPLAY|SSH_AUTH_SOCK|SSH_AGENT_PID|PWD)\}?/g,(_,k)=>({HOME:s.home,USER:s.user,DISPLAY:s.x11?'localhost:10.0':'',SSH_AUTH_SOCK:(s.agentOn||s.agent)?'/tmp/ssh-XXXXk2Lp/agent.2431':'',SSH_AGENT_PID:s.agentOn?'2431':'',PWD:s.cwd})[k])
+  let v=t.v.replace(/\$\?/g,()=>String(E.rc||0)).replace(/\$\{?(HOME|USER|DISPLAY|SSH_AUTH_SOCK|SSH_AGENT_PID|PWD)\}?/g,(_,k)=>({HOME:s.home,USER:s.user,DISPLAY:s.x11?'localhost:10.0':'',SSH_AUTH_SOCK:(s.agentOn||s.agent)?'/tmp/ssh-XXXXk2Lp/agent.2431':'',SSH_AGENT_PID:s.agentOn?'2431':'',PWD:s.cwd})[k])
     .replace(/%USERPROFILE%/gi,s.home);
   if(!t.q&&(v==='~'||v.startsWith('~/'))) v=s.home+v.slice(1);
   return [v]; }
+// $(orden): se ejecuta en la misma sesión y se sustituye por su salida (sin saltos finales)
+async function subst(s,t,here){ let o='', q=false;
+  for(let i=0;i<t.length;i++){ const ch=t[i];
+    if(!here&&ch==="'"){ q=!q; o+=ch; continue; }
+    if(!q&&ch==='$'&&t[i+1]==='('){ let d=1, j=i+2; for(;j<t.length&&d;j++){ if(t[j]==='(') d++; else if(t[j]===')') d--; }
+      const buf=[], prev=E.cap; E.cap=buf; try{ await runLine(s,t.slice(i+2,j-1),''); } finally{ E.cap=prev; }
+      o+=buf.join('').replace(/\n+$/,''); i=j-1; continue; }
+    o+=ch; }
+  return o; }
 async function runCmd(s,toks,stdin){ const argv=toks.flatMap(t=>expand(s,t)); const [name,...a]=argv;
   if(!name) return 0;
   if(s.sftp) return sftpCmd(s,argv);
@@ -365,7 +379,8 @@ const needRoot=(s,msg)=>{ if(s.user!=='root') die(msg); };
 C.help=()=>{ say(`Comandos del laboratorio (Linux):
   Shell:   ls [-la]  cd  pwd  cat  echo  touch  mkdir [-p]  rm [-r]  cp [-r]  mv  chmod  nano  grep  tee  sed -i  history  clear  whoami  hostname
   SSH:     ssh  ssh-keygen  ssh-copy-id  ssh-agent  ssh-add  scp  sftp  rsync  sshfs  fusermount3 -u
-  Red:     curl  nc -vz  ping  ss -tulpn  ip a | ip route  mysql  tcpdump  tsocks  sshuttle  ps  pkill -f  kill  killall
+  Red:     curl  nc -vz  ping  ss -tulpn  ip a | ip route  mysql  tcpdump  tsocks  sshuttle
+  Procesos: ps | ps aux | ps -ef  pgrep -af  pkill [-f]  kill PID  killall  echo $?
   Sistema: sudo  apt install  systemctl restart|status ssh  sshd -t | sshd -T  sysctl -w  iptables  google-authenticator  movil
 Máquinas: pc-aula (tu PC), ${SERVER} (server del aula), bastion (192.168.8.110), interno (10.10.0.20, solo desde bastion), aws (${AWS_IP}).
 Pipes (|), &&, ;, > y >> funcionan. Ctrl+C cancela una pregunta. "exit" cierra la sesión remota.`,'m'); };
@@ -490,11 +505,53 @@ C.ss=(s,a)=>{ const fl=a.join(''); say('Netid State  Recv-Q Send-Q Local Address
   listeners(s.M).forEach(l=>{ rows.push(['tcp','LISTEN',`${l.bind}:${l.port}`,l.name]); if(l.name==='sshd') rows.push(['tcp','LISTEN',`[::]:${l.port}`,'sshd']); });
   rows.forEach(r=>say(`${r[0].padEnd(5)} ${r[1].padEnd(6)} 0      128    ${r[2].padStart(18)}  ${'0.0.0.0:*'.padStart(16)} ${s.user==='root'&&/p/.test(fl)?`users:(("${r[3]}"))`:''}`)); };
 C.df=()=>say('Filesystem      Size  Used Avail Use% Mounted on\ntmpfs           392M  1.1M  391M   1% /run\n/dev/sda2        49G   12G   35G  26% /\ntmpfs           2.0G     0  2.0G   0% /dev/shm');
-C.ps=s=>{ say('USER         PID %CPU %MEM COMMAND'); say(`${s.user.padEnd(10)} 1012  0.0  0.1 -bash`); E.procs.filter(p=>p.M===s.M).forEach(p=>say(`${p.user.padEnd(10)} ${String(p.pid).padStart(5)}  0.0  0.1 ${p.cmd}`)); };
+/* procesos, como procps: el "nombre" de un proceso es el de su ejecutable (15 caracteres como máximo); la línea completa son sus argumentos.
+   ssh -f y ssh-agent se separan de la terminal (TTY ?), así que "ps" a secas no los muestra. */
+const pcomm=cmd=>basename(cmd.split(' ')[0].replace(/^-/,'').replace(/:$/,'')).slice(0,15);
+function procList(s){ const M=s.M, rem=M!==E.M.pc, login=(E.stack.find(x=>x.M===M&&!x.parentSudo)||s).user;
+  const L=[{pid:1,pp:0,user:'root',cmd:'/sbin/init',tty:'?',st:'Ss'},{pid:418,pp:1,user:'root',cmd:'/lib/systemd/systemd-journald',tty:'?',st:'Ss'},{pid:611,pp:1,user:'root',cmd:'/usr/sbin/cron -f -P',tty:'?',st:'Ss'}];
+  if(M.sshdUp&&M.eff) L.push({pid:742,pp:1,user:'root',cmd:'sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups',tty:'?',st:'Ss'});
+  if(rem) L.push({pid:1003,pp:742,user:'root',cmd:`sshd: ${login} [priv]`,tty:'?',st:'Ss'},{pid:1009,pp:1003,user:login,cmd:`sshd: ${login}@pts/0`,tty:'?',st:'S'});
+  L.push({pid:1012,pp:rem?1009:1,user:login,cmd:'-bash',tty:'pts/0',st:'Ss',me:s.user===login});
+  if(s.parentSudo) L.push({pid:1040,pp:1012,user:'root',cmd:'sudo -i',tty:'pts/0',st:'S+'},{pid:1041,pp:1040,user:'root',cmd:'-bash',tty:'pts/0',st:'S',me:true});
+  for(const p of E.procs.filter(p=>p.M===M)) L.push({pid:p.pid,pp:1,user:p.user,cmd:p.cmd,tty:p.shuttle?'pts/1':'?',st:p.shuttle?'S+':'Ss',P:p});
+  (E.pipe||[]).forEach((c,i)=>L.push({pid:(E.pipeBase||E.pid)+i,pp:s.parentSudo?1041:1012,user:s.user,cmd:c.replace(/^grep /,'grep --color=auto '),tty:'pts/0',st:i?'S+':'R+',pipe:i}));
+  return L; }
+C.ps=(s,a)=>{ const o=a.join(' '), L=procList(s);
+  if(o&&!/^-?(aux|axu|ax|aux[wf]*|e|A|ef|eF|aef|-?help)$/.test(o.replace(/\s/g,''))) die(`error: unsupported option (BSD syntax)\n\nUsage:\n ps [options]\n\n(Simulador) En el laboratorio: ps, ps aux o ps -ef`);
+  if(!o){ say('    PID TTY          TIME CMD'); L.filter(p=>p.tty==='pts/0'&&(p.me||p.pipe!=null)).forEach(p=>say(`${String(p.pid).padStart(7)} ${p.tty.padEnd(8)} 00:00:00 ${pcomm(p.cmd)}`));
+    if(E.procs.some(p=>p.M===s.M&&!p.shuttle)) say('(Simulador) ps sin opciones solo lista los procesos de esta terminal: ssh -f y ssh-agent se separan de ella (TTY ?). Para verlos: ps aux | grep ssh  o  pgrep -af ssh','m'); return; }
+  if(/f/.test(o.replace(/^-/,''))||o==='-ef'){ say('UID          PID    PPID  C STIME TTY          TIME CMD'); L.forEach(p=>say(`${p.user.slice(0,8).padEnd(8)} ${String(p.pid).padStart(7)} ${String(p.pp).padStart(7)}  0 09:41 ${p.tty.padEnd(8)} 00:00:00 ${p.cmd}`)); return; }
+  say('USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND'); L.forEach(p=>{ const h=hash(p.cmd); say(`${p.user.slice(0,8).padEnd(8)} ${String(p.pid).padStart(7)}  0.0  0.${h%3} ${String(9000+h%160000).padStart(6)} ${String(1200+h%9000).padStart(5)} ${p.tty.padEnd(8)} ${p.st.padEnd(4)} 09:41   0:00 ${p.cmd}`); }); };
+// pgrep / pkill: el patrón es una expresión regular que basta con que aparezca (salvo -x); sin -f se compara solo con el nombre
+function pmatch(s,a,prog){ const o={f:false,x:false,l:false,a:false,u:null,sig:null}; const pats=[];
+  for(let i=0;i<a.length;i++){ const x=a[i];
+    if(/^-(\d+|SIG\w+|[A-Z]{3,}\d*)$/.test(x)&&prog==='pkill'){ o.sig=x.slice(1); continue; }
+    if(x==='--signal'){ o.sig=a[++i]; continue; } if(x==='-u'||x==='-U'){ o.u=a[++i]; continue; }
+    if(/^-[a-zA-Z]+$/.test(x)){ for(const ch of x.slice(1)){ if(ch==='f') o.f=true; else if(ch==='x') o.x=true; else if(ch==='l'&&prog==='pgrep') o.l=true; else if(ch==='a'&&prog==='pgrep') o.a=true; else if(ch==='e'&&prog==='pkill') o.e=true; else if(ch==='c') o.c=true; else die(`${prog}: invalid option -- '${ch}'\n\nUsage:\n ${prog} [options] <pattern>`); } continue; }
+    pats.push(x); }
+  if(!pats.length&&!o.u) die(`${prog}: no matching criteria specified\nTry \`${prog} --help' for more information.`);
+  if(pats.length>1) die(`${prog}: only one pattern can be provided\nTry \`${prog} --help' for more information.`);
+  const pat=pats[0]; let re=null; if(pat!=null){ try{ re=new RegExp(o.x?`^(?:${pat})$`:pat); }catch(e){ die(`${prog}: invalid regular expression`); } }
+  const L=procList(s).filter(p=>!(p.pipe!=null&&(prog==='pkill'||E.pipe[p.pipe].split(' ')[0]===prog)));
+  const hit=(p,full)=>(!re||re.test(full?p.cmd:pcomm(p.cmd)))&&(!o.u||p.user===o.u);
+  return {o,pat,re,L:L.filter(p=>hit(p,o.f)),alt:o.f?[]:L.filter(p=>hit(p,true))}; }
+C.pgrep=(s,a)=>{ const r=pmatch(s,a,'pgrep'); if(r.o.c){ say(String(r.L.length)); return r.L.length?0:1; } r.L.forEach(p=>say(r.o.a?`${p.pid} ${p.cmd}`:r.o.l?`${p.pid} ${pcomm(p.cmd)}`:String(p.pid)));
+  if(!r.L.length&&r.alt.length) say(`(Simulador) Sin -f, pgrep busca "${r.pat}" solo en el nombre del proceso (ssh, sshd…), no en sus argumentos. Prueba: pgrep -af "${r.pat}"`,'m');
+  return r.L.length?0:1; };
 function kill(list){ list.forEach(p=>{ E.procs=E.procs.filter(x=>x!==p); if(p.tuns) E.tuns=E.tuns.filter(t=>!p.tuns.includes(t)); if(p.shuttle) E.shuttle=null; if(p.agent){ p.M.agent=null; } if(p.tunW){ delete E.M.pc.links.tun0; delete E.M.aws.links.tun0; } }); }
-C.pkill=(s,a)=>{ const pat=a.filter(x=>x!=='-f').join(' '); const L=E.procs.filter(p=>p.M===s.M&&(a.includes('-f')?p.cmd.includes(pat):p.cmd.split(' ')[0]===pat)); if(!L.length) return 1; if(L.some(p=>p.user!==s.user)&&s.user!=='root') die('pkill: killing pid failed: Operation not permitted'); kill(L); };
-C.killall=(s,a)=>{ const n=a[0]; const L=E.procs.filter(p=>p.M===s.M&&p.cmd.split(' ')[0].endsWith(n)); if(!L.length) die(`${n}: no process found`); if(L.some(p=>p.user!==s.user)&&s.user!=='root') die(`${n}(${L[0].pid}): Operation not permitted`); kill(L); };
-C.kill=(s,a)=>{ const L=E.procs.filter(p=>a.includes(String(p.pid))); if(!L.length) die(`bash: kill: (${a[0]}) - No such process`); kill(L); };
+C.pkill=(s,a)=>{ const r=pmatch(s,a,'pkill'), L=r.L.filter(p=>p.P||(s.user!=='root'&&p.user!==s.user)); // tu propia sesión (bash, sshd: tú@pts) no se toca
+  if(!L.length){ if(r.o.f&&r.pat&&E.procs.some(p=>p.M===s.M)) say(`(Simulador) pkill no ha cerrado nada: "${r.pat}" no aparece en ninguna línea de órdenes (fíjate en cómo escribiste el túnel, p. ej. -fNL en vez de -L). Míralo con: pgrep -af ssh`,'m'); else if(r.alt.length) say(`(Simulador) pkill no ha cerrado nada (no muestra ningún mensaje y devuelve 1): sin -f compara "${r.pat}" solo con el nombre del proceso (ssh), no con la línea de órdenes completa. Usa: pkill -f "${r.pat}"`,'m'); return 1; }
+  let code=0; for(const p of L){ if(!p.P||(p.user!==s.user&&s.user!=='root')){ say(`pkill: killing pid ${p.pid} failed: Operation not permitted`,'e'); code=1; continue; } kill([p.P]); if(r.o.e) say(`${pcomm(p.cmd)} killed (pid ${p.pid})`); }
+  return code; };
+C.killall=(s,a)=>{ const n=a.filter(x=>!x.startsWith('-'))[0]; if(!n) die('Usage: killall [OPTION]... [--] NAME...'); const L=procList(s).filter(p=>p.pipe==null&&pcomm(p.cmd)===n.slice(0,15)&&(p.P||p.user!==s.user||s.user==='root'));
+  if(!L.length) die(`${n}: no process found`); let code=0;
+  for(const p of L){ if(!p.P&&s.user==='root'){ say('(Simulador) En el laboratorio no se cierran procesos del sistema.','m'); continue; } if(!p.P||(p.user!==s.user&&s.user!=='root')){ say(`${n}(${p.pid}): Operation not permitted`,'e'); code=1; continue; } kill([p.P]); } return code; };
+C.kill=(s,a)=>{ const ids=a.filter(x=>!x.startsWith('-')); if(!ids.length) die('kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]'); let code=0;
+  for(const id of ids){ const p=E.procs.find(p=>p.M===s.M&&String(p.pid)===id), q=procList(s).find(q=>String(q.pid)===id);
+    if(!q){ say(`bash: kill: (${id}) - No such process`,'e'); code=1; continue; }
+    if(!p||(p.user!==s.user&&s.user!=='root')){ if(q.user!==s.user&&s.user!=='root'){ say(`bash: kill: (${id}) - Operation not permitted`,'e'); code=1; } else say('(Simulador) Ese proceso es parte de tu sesión o del sistema: en el laboratorio no se cierra.','m'); continue; }
+    kill([p]); } return code; };
 
 /* red */
 function cerr(r,host,port,tool){ const T={resolve:{curl:`curl: (6) Could not resolve host: ${host}`,nc:`nc: getaddrinfo for host "${host}" port ${port}: Name or service not known`},
@@ -586,15 +643,15 @@ C['ssh-add']=async(s,a)=>{ const ag=s.agent||(s.agentOn?s.M.agent:null); if(!ag)
 /* ── ssh ── */
 C.ssh=async(s,a,stdin)=>{ const o=sshArgs(a,'ssh'); const d=o.rest[0]; if(!d) die('usage: ssh [-46AaCfGgKkMNnqsTtVvXxYy] [-B bind_interface] [-b bind_address]\n           [-c cipher_spec] [-D [bind_address:]port] [-E log_file]\n           [-i identity_file] [-J destination] [-L address] [-l login_name]\n           [-o option] [-p port] [-R address] [-w local_tun[:remote_tun]] destination [command [argument ...]]');
   const sd=splitDest(d), cmd=o.rest.slice(1).join(' ');
-  [...o.L,...o.R].forEach(v=>fwdSpec(v,3)); o.D.forEach(v=>{ if(!(+v.split(':').pop()>0)) die(`Bad dynamic forwarding specification '${v}'`); }); // como el ssh real: antes de conectar
+  o.L.forEach(v=>fwdSpec(v,3,'local')); o.R.forEach(v=>fwdSpec(v,3,'remote')); o.D.forEach(v=>{ if(!(+v.split(':').pop()>0)) die(`Bad dynamic forwarding specification '${v}'`+(FLAGS.test(v)?`\n(Simulador) -D se queda con "${v}" como puerto. Escribe -${v}D 1080 o -${v.split('').join(' -')} -D 1080.`:'')); }); // como el ssh real: antes de conectar
   if(o.w&&s.user!=='root'){ say('Tunnel device open failed.\nCould not request tunnel forwarding.','e'); }
   const cn=await sshConnect(s,{user:sd.user||o.user,host:sd.host,port:o.port,ids:o.ids,o:o.o,jump:o.jump,X:o.X,A:o.A});
   const T=cn.T, rs=sess(T,cn.user,{x11:o.X&&T.eff.x11forwarding==='yes',agent:o.A&&T.eff.allowagentforwarding==='yes'?(s.agent||(s.agentOn?s.M.agent:null)):null,remote:true,label:sd.host});
   if(o.X&&T.eff.x11forwarding!=='yes') say('X11 forwarding request failed on channel 0','e');
   const tuns=[];
-  for(const v of o.L){ const f=fwdSpec(v,3), bind=f.bind||'127.0.0.1'; if(listeners(s.M).some(l=>l.port===f.port)){ say(`bind [${bind}]:${f.port}: Address already in use\nchannel_setup_fwd_listener_tcpip: cannot listen to port: ${f.port}\nCould not request local forwarding.`,'e'); continue; }
+  for(const v of o.L){ const f=fwdSpec(v,3,'local'), bind=f.bind||'127.0.0.1'; if(listeners(s.M).some(l=>l.port===f.port)){ say(`bind [${bind}]:${f.port}: Address already in use\nchannel_setup_fwd_listener_tcpip: cannot listen to port: ${f.port}\nCould not request local forwarding.`,'e'); continue; }
     tuns.push({type:'L',on:s.M,bind,port:f.port,dHost:f.dHost,dPort:f.dPort,cli:s.M,srv:T,spec:v}); }
-  for(const v of o.R){ const f=fwdSpec(v,3); const gp=T.eff.gatewayports; const bind=gp==='yes'?'0.0.0.0':gp==='clientspecified'&&f.bind?f.bind:'127.0.0.1';
+  for(const v of o.R){ const f=fwdSpec(v,3,'remote'); const gp=T.eff.gatewayports; const bind=gp==='yes'?'0.0.0.0':gp==='clientspecified'&&f.bind?f.bind:'127.0.0.1';
     if(T.eff.allowtcpforwarding==='no'||T.eff.allowtcpforwarding==='local'||listeners(T).some(l=>l.port===f.port)){ say(`Warning: remote port forwarding failed for listen port ${f.port}`,'e'); continue; }
     tuns.push({type:'R',on:T,bind,port:f.port,dHost:f.dHost,dPort:f.dPort,cli:s.M,srv:T,spec:v}); }
   for(const v of o.D){ const p=v.split(':'), port=+p[p.length-1], bind=p.length>1?p[0]:'127.0.0.1'; if(listeners(s.M).some(l=>l.port===port)){ say(`bind [127.0.0.1]:${port}: Address already in use\nCould not request local forwarding.`,'e'); continue; } tuns.push({type:'D',on:s.M,bind:bind==='*'?'0.0.0.0':bind,port,cli:s.M,srv:T,spec:v}); }
@@ -725,7 +782,7 @@ async function run(line,body){ const s=cur(); const rec={cmd:line,ok:true,m:s.M.
   rec.ok=code===0; return code; }
 return { E, A, run, setup, prompt:()=>prompt(),
   takeOut(){ const o=E.out; E.out=[]; return o; },
-  saveEdit(t){ const ed=E.edit; E.edit=null; if(ed.ro){ say(`[ Error writing ${ed.L.p}: Permission denied ]`,'e'); return; } wr(ed.L.M,ed.L.p,t.endsWith('\n')?t:t+'\n'); say(`[ Wrote ${t.split('\n').length} lines ]`,'m'); },
+  saveEdit(t){ const ed=E.edit; E.edit=null; if(ed.ro){ say(`[ Error writing ${ed.L.p}: Permission denied ]`,'e'); return; } wr(ed.L.M,ed.L.p,t.endsWith('\n')?t:t+'\n',isFile(ed.L.M,ed.L.p)?null:0o666&~(ed.L.M.umask??0o022)); say(`[ Wrote ${t.split('\n').length} lines ]`,'m'); },
   cancelEdit(){ E.edit=null; }, sessions:()=>E.stack };
 }
 
@@ -831,15 +888,15 @@ const SPECS={
   setup:S=>withAula(S),
   checks:[['Has comprobado X11Forwarding en el servidor',A=>A.ran(/X11Forwarding/i)],['Has abierto una sesión con -X',A=>A.logins({to:'server',X:true}).length>0],['Has lanzado gedit y su ventana ha aparecido en tu PC',A=>A.flags.gui&&A.flags.gui.m==='server']],
   sol:['ssh server_aula "grep X11Forwarding /etc/ssh/sshd_config"','ssh -X server_aula','echo $DISPLAY','gedit','exit'], ans:[] },
-'e-tunel-l':{ note:`En el servidor, MySQL escucha solo en <code>127.0.0.1:3306</code>. Tienes el atajo <code>server_aula</code>. La contraseña de MySQL puede ser cualquiera.`,
+'e-tunel-l':{ note:`El servidor remoto es <code>${SERVER}</code>: puedes escribir la IP (<code>alumno@${SERVER}</code>) o el atajo <code>server_aula</code>, que apunta a ella. En el servidor, MySQL escucha solo en <code>127.0.0.1:3306</code>. La contraseña de MySQL puede ser cualquiera.`,
   setup:S=>withAula(S),
   checks:[['Túnel local: 8080 de tu PC → localhost:3306 del servidor',A=>A.tuns({type:'L',port:8080,dPort:3306,srv:'server'}).length>0||A.ran(/ssh .*-\w*L ?8080:(localhost|127\.0\.0\.1):3306/)],
     ['Has llegado a MySQL del servidor a través del túnel',A=>A.seen({mysql:/:8080$/,from:'pc'}).length>0||A.seen({nc:/:8080$/,from:'pc',svc:'mysqld'}).length>0],
     ['Has cerrado el túnel al terminar',A=>!A.tuns({type:'L',port:8080}).length&&A.ran(/ssh .*-\w*L ?8080/)]],
   sol:['nc -vz 192.168.8.105 3306','ssh -L 8080:localhost:3306 -N -f server_aula','ss -tln','mysql -h 127.0.0.1 -P 8080 -u alumno -p','pkill -f "ssh -L 8080"'], ans:['x'] },
-'e-tunel-r':{ note:`Tu portátil sirve una demo web en <code>localhost:80</code> (solo local). Tienes el atajo <code>server_aula</code>. Contraseña de sudo: <code>alumno</code>. El servidor tiene GatewayPorts por defecto (no).`,
+'e-tunel-r':{ note:`El servidor remoto es <code>${SERVER}</code>: puedes escribir la IP (<code>alumno@${SERVER}</code>) o el atajo <code>server_aula</code>, que apunta a ella. Tu portátil sirve una demo web en <code>localhost:80</code> (solo local). Contraseña de sudo: <code>alumno</code>. El servidor tiene GatewayPorts por defecto (no).`,
   setup:S=>{ withAula(S); S.svc('pc',{port:80,bind:'127.0.0.1',name:'python3',http:'<h1>Demo del portátil de alumno</h1>'}); },
-  checks:[['El servidor tiene GatewayPorts yes en uso',A=>A.eff('server','gatewayports')==='yes','Guardar el fichero no basta: en el servidor, sudo systemctl restart ssh (compruébalo con sudo sshd -T | grep gatewayports)'],['Túnel inverso: 9090 del servidor (0.0.0.0) → localhost:80 de tu PC',A=>A.tuns({type:'R',port:9090,bind:'0.0.0.0',on:'server'}).length>0,'El túnel se crea con la configuración de ese momento: ciérralo y vuelve a abrirlo tras reiniciar sshd'],
+  checks:[['El servidor tiene GatewayPorts yes (o clientspecified) en uso',A=>['yes','clientspecified'].includes(A.eff('server','gatewayports')),'Guardar el fichero no basta: en el servidor, sudo systemctl restart ssh (compruébalo con sudo sshd -T | grep gatewayports)'],['Túnel inverso: 9090 del servidor (0.0.0.0) → localhost:80 de tu PC',A=>A.tuns({type:'R',port:9090,bind:'0.0.0.0',on:'server'}).length>0,'El túnel se crea con la configuración de ese momento: ciérralo y vuelve a abrirlo tras reiniciar sshd. Con clientspecified indica tú la dirección: -R 0.0.0.0:9090:localhost:80'],
     ['Un equipo de la red ve tu demo en http://192.168.8.105:9090',A=>A.seen({svc:'python3',from:'pc'}).length>0&&A.tried(/curl .*192\.168\.8\.105:9090/)]],
   sol:['ssh -R 9090:localhost:80 -N -f server_aula','curl 192.168.8.105:9090','ssh server_aula "curl -s localhost:9090"','pkill -f "ssh -R 9090"','ssh server_aula',"sudo sed -i 's/^#GatewayPorts no/GatewayPorts yes/' /etc/ssh/sshd_config",'sudo systemctl restart ssh','exit','ssh -R 9090:localhost:80 -N -f server_aula','curl 192.168.8.105:9090'], ans:['alumno'] },
 'e-bastion':{ note:`La intranet está en <code>10.10.0.20:80</code>, en una red privada. Solo <code>bastion</code> (192.168.8.110) llega a ella. Usuario <code>student</code>, contraseña <code>student</code>.`,
