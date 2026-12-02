@@ -131,7 +131,9 @@ const modeOf=(M,p)=>M.mode[p]!=null?M.mode[p]:isDir(M,p)?0o755:0o644;
 function sshdParse(M){ const c={}, lists={allowusers:[],denyusers:[]}, errs=[];
   const proc=path=>{ const txt=M.f[path]; if(txt==null) return; txt.split('\n').forEach((r,i)=>{ const l=r.replace(/#.*/,'').trim(); if(!l) return;
     const m=l.match(/^(\S+?)(?:\s*=\s*|\s+)(.*)$/); if(!m){ errs.push(`${path} line ${i+1}: no argument after keyword "${l}"`); return; }
-    let k=m[1].toLowerCase(); const v=m[2].trim();
+    let k=m[1].toLowerCase(); let v=m[2].trim();
+    // como sshd: yes/no y los valores de lista no distinguen mayúsculas (GatewayPorts Yes es válido)
+    if(SSHD_BOOL.has(k)||SSHD_VAL[k]||k==='challengeresponseauthentication') v=v.toLowerCase();
     if(k==='include'){ const dir=dirname(v), re=globRe(basename(v)); kids(M,dir).filter(n=>re.test(n)).forEach(n=>proc(dir+'/'+n)); return; }
     if(k==='match'){ errs.push(`${path} line ${i+1}: Match no se simula en el laboratorio`); return; }
     if(!SSHD_OK.has(k)){ errs.push(`${path}: line ${i+1}: Bad configuration option: ${m[1]}`); return; }
@@ -315,9 +317,13 @@ function sshArgs(a,prog){ const o={ids:[],L:[],R:[],D:[],o:{},w:null,N:false,f:f
     if(o.rest.length&&prog==='ssh'){ o.rest.push(x); continue; }
     if(/^-[a-zA-Z]/.test(x)&&!o.dest){ let fl=x, v=null;
       if(x.length>2&&need.has(x.slice(0,2))&&!(x[1]==='p'&&/\D/.test(x.slice(2)))){ fl=x.slice(0,2); v=x.slice(2); } // valor pegado: -p2222, -L8080:…, -oX=y ("-pr" de scp no es un puerto)
-      if(need.has(fl)){ if(v==null) v=a[++i]; if(v==null) die(`${prog}: option requires an argument -- ${fl.slice(1)}`);
-        ({'-p':()=>o.port=v,'-P':()=>o.port=v,'-i':()=>o.ids.push(v),'-L':()=>o.L.push(v),'-R':()=>o.R.push(v),'-D':()=>o.D.push(v),'-J':()=>o.jump=v,'-l':()=>o.user=v,'-w':()=>o.w=v,'-o':()=>{ const m=v.match(/^(\w+)\s*[= ]\s*(.*)$/); if(m) o.o[m[1].toLowerCase()]=m[2]; }}[fl]||(()=>{}))(); continue; }
-      for(const ch of fl.slice(1)){ if(ch==='N') o.N=true; else if(ch==='f') o.f=true; else if(ch==='X'||ch==='Y') o.X=true; else if(ch==='A') o.A=true; else if(ch==='r') o.r=true; else if(ch==='v') o.v=true; else if(ch==='a'||ch==='z'||ch==='C'||ch==='T'||ch==='t'||ch==='q'||ch==='4') ; else die(`${prog}: illegal option -- ${ch}`); }
+      const setv=(fl,v)=>({'-p':()=>o.port=v,'-P':()=>o.port=v,'-i':()=>o.ids.push(v),'-L':()=>o.L.push(v),'-R':()=>o.R.push(v),'-D':()=>o.D.push(v),'-J':()=>o.jump=v,'-l':()=>o.user=v,'-w':()=>o.w=v,'-o':()=>{ const m=v.match(/^(\w+)\s*[= ]\s*(.*)$/); if(m) o.o[m[1].toLowerCase()]=m[2]; }}[fl]||(()=>{}))();
+      if(need.has(fl)){ if(v==null) v=a[++i]; if(v==null) die(`${prog}: option requires an argument -- ${fl.slice(1)}`); setv(fl,v); continue; }
+      // como getopt: en un grupo (-fNL 8080:…, -fND 1080) la opción con valor se lleva el resto o el siguiente argumento
+      const cs=fl.slice(1);
+      for(let j=0;j<cs.length;j++){ const ch=cs[j];
+        if(need.has('-'+ch)&&!(ch==='p'&&prog!=='ssh')){ let w=cs.slice(j+1)||a[++i]; if(w==null) die(`${prog}: option requires an argument -- ${ch}`); setv('-'+ch,w); break; }
+        if(ch==='N') o.N=true; else if(ch==='f') o.f=true; else if(ch==='X'||ch==='Y') o.X=true; else if(ch==='A') o.A=true; else if(ch==='r') o.r=true; else if(ch==='v') o.v=true; else if('azCTtq4p'.includes(ch)) ; else die(`${prog}: illegal option -- ${ch}`); }
       continue; }
     o.rest.push(x); }
   return o; }
@@ -827,13 +833,13 @@ const SPECS={
   sol:['ssh server_aula "grep X11Forwarding /etc/ssh/sshd_config"','ssh -X server_aula','echo $DISPLAY','gedit','exit'], ans:[] },
 'e-tunel-l':{ note:`En el servidor, MySQL escucha solo en <code>127.0.0.1:3306</code>. Tienes el atajo <code>server_aula</code>. La contraseña de MySQL puede ser cualquiera.`,
   setup:S=>withAula(S),
-  checks:[['Túnel local: 8080 de tu PC → localhost:3306 del servidor',A=>A.tuns({type:'L',port:8080,dPort:3306,srv:'server'}).length>0||A.ran(/ssh .*-L 8080:(localhost|127\.0\.0\.1):3306/)],
+  checks:[['Túnel local: 8080 de tu PC → localhost:3306 del servidor',A=>A.tuns({type:'L',port:8080,dPort:3306,srv:'server'}).length>0||A.ran(/ssh .*-\w*L ?8080:(localhost|127\.0\.0\.1):3306/)],
     ['Has llegado a MySQL del servidor a través del túnel',A=>A.seen({mysql:/:8080$/,from:'pc'}).length>0||A.seen({nc:/:8080$/,from:'pc',svc:'mysqld'}).length>0],
-    ['Has cerrado el túnel al terminar',A=>!A.tuns({type:'L',port:8080}).length&&A.ran(/ssh .*-L 8080/)]],
+    ['Has cerrado el túnel al terminar',A=>!A.tuns({type:'L',port:8080}).length&&A.ran(/ssh .*-\w*L ?8080/)]],
   sol:['nc -vz 192.168.8.105 3306','ssh -L 8080:localhost:3306 -N -f server_aula','ss -tln','mysql -h 127.0.0.1 -P 8080 -u alumno -p','pkill -f "ssh -L 8080"'], ans:['x'] },
 'e-tunel-r':{ note:`Tu portátil sirve una demo web en <code>localhost:80</code> (solo local). Tienes el atajo <code>server_aula</code>. Contraseña de sudo: <code>alumno</code>. El servidor tiene GatewayPorts por defecto (no).`,
   setup:S=>{ withAula(S); S.svc('pc',{port:80,bind:'127.0.0.1',name:'python3',http:'<h1>Demo del portátil de alumno</h1>'}); },
-  checks:[['El servidor tiene GatewayPorts yes en uso',A=>A.eff('server','gatewayports')==='yes'],['Túnel inverso: 9090 del servidor (0.0.0.0) → localhost:80 de tu PC',A=>A.tuns({type:'R',port:9090,bind:'0.0.0.0',on:'server'}).length>0,'El túnel se crea con la configuración de ese momento: ciérralo y vuelve a abrirlo tras reiniciar sshd'],
+  checks:[['El servidor tiene GatewayPorts yes en uso',A=>A.eff('server','gatewayports')==='yes','Guardar el fichero no basta: en el servidor, sudo systemctl restart ssh (compruébalo con sudo sshd -T | grep gatewayports)'],['Túnel inverso: 9090 del servidor (0.0.0.0) → localhost:80 de tu PC',A=>A.tuns({type:'R',port:9090,bind:'0.0.0.0',on:'server'}).length>0,'El túnel se crea con la configuración de ese momento: ciérralo y vuelve a abrirlo tras reiniciar sshd'],
     ['Un equipo de la red ve tu demo en http://192.168.8.105:9090',A=>A.seen({svc:'python3',from:'pc'}).length>0&&A.tried(/curl .*192\.168\.8\.105:9090/)]],
   sol:['ssh -R 9090:localhost:80 -N -f server_aula','curl 192.168.8.105:9090','ssh server_aula "curl -s localhost:9090"','pkill -f "ssh -R 9090"','ssh server_aula',"sudo sed -i 's/^#GatewayPorts no/GatewayPorts yes/' /etc/ssh/sshd_config",'sudo systemctl restart ssh','exit','ssh -R 9090:localhost:80 -N -f server_aula','curl 192.168.8.105:9090'], ans:['alumno'] },
 'e-bastion':{ note:`La intranet está en <code>10.10.0.20:80</code>, en una red privada. Solo <code>bastion</code> (192.168.8.110) llega a ella. Usuario <code>student</code>, contraseña <code>student</code>.`,
@@ -843,7 +849,7 @@ const SPECS={
   sol:['curl 10.10.0.20','ssh -L 8081:10.10.0.20:80 -N -f student@bastion','curl localhost:8081'], ans:['yes','student'] },
 'e-socks':{ note:`Tienes el atajo <code>aws</code> (EC2 en Virginia, ${AWS_IP}). Tu PC sale a Internet por la IP del instituto.`,
   setup:S=>withAws(S),
-  checks:[['Has visto tu IP pública sin proxy',A=>A.seen({ip:NAT_AULA,from:'pc'}).length>0],['Proxy SOCKS: puerto 1080 a través de aws',A=>A.ran(/ssh .*-D 1080.* aws|ssh .*aws.*-D 1080/)],
+  checks:[['Has visto tu IP pública sin proxy',A=>A.seen({ip:NAT_AULA,from:'pc'}).length>0],['Proxy SOCKS: puerto 1080 a través de aws',A=>A.ran(/ssh .*-\w*D ?1080.* aws|ssh .*aws.*-\w*D ?1080/)],
     ['Con el proxy, Internet te ve con la IP de AWS',A=>A.seen({ip:AWS_IP,from:'pc'}).length>0],['Has cerrado el proxy al terminar',A=>!A.tuns({type:'D',port:1080}).length]],
   sol:['curl ifconfig.me','ssh -D 1080 -N -f aws','ss -tln','curl --socks5-hostname localhost:1080 ifconfig.me','curl --socks5-hostname localhost:1080 ipinfo.io','pkill -f "ssh -D 1080"'], ans:[] },
 'e-tsocks':{ note:`Tienes el atajo <code>aws</code>. En la VPC de AWS hay otra instancia privada, <code>172.31.26.156</code>, sin IP pública. Contraseña de sudo: <code>alumno</code>.`,
