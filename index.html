@@ -313,7 +313,15 @@ pre .g{color:#ff9e64;font-weight:600}
 .tbuild svg{width:100%;max-height:52vh;height:auto;display:block;background:var(--surface-2);border-radius:12px}
 .tcmd{font:600 clamp(.9rem,1.6vw,1.15rem) var(--f-mono);background:var(--surface-2);border-radius:10px;padding:.55em .8em;margin:.5em 0;overflow-x:auto;white-space:nowrap}
 .tcmd .lo{color:var(--ok)} .tcmd .re{color:var(--indigo)} .tcmd .pr{color:var(--bad)}
-.tlegend{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:.9rem}
+.tkey{font-size:.85rem;color:var(--muted);margin:-.2em 0 .5em} .tkey b.lo{color:var(--ok)} .tkey b.re{color:var(--indigo)} .tkey b.pr{color:var(--bad)}
+.tlegend{font-size:.92rem}
+.tgoal{margin:0 0 .5em;padding:.5em .8em;border-left:4px solid var(--accent);background:var(--surface-2);border-radius:6px}
+.tsteps{list-style:none;margin:0 0 .6em;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tsteps li{border:1px solid var(--line);border-top:4px solid;border-radius:var(--r);padding:.5em .7em;background:var(--surface)}
+.tsteps li b:first-child{display:block;margin-bottom:.2em}
+.tsteps .en{border-top-color:var(--ok)} .tsteps .en b:first-child{color:var(--ok)}
+.tsteps .tu{border-top-color:var(--indigo)} .tsteps .tu b:first-child{color:var(--indigo)}
+.tsteps .ex{border-top-color:var(--warn)} .tsteps .ex b:first-child{color:var(--warn)}
 /* rutas */
 .rtable td,.rtable th{font:500 .86rem var(--f-mono)}
 .rtable tr.hit td{background:var(--ok-soft);font-weight:700}
@@ -332,7 +340,7 @@ pre .g{color:#ff9e64;font-weight:600}
 .fmap .card{margin-bottom:8px}
 .fmap .card code{font-weight:700}
 .fmap .card small{display:block;color:var(--muted)}
-@media (max-width:980px){ .paint{grid-template-columns:1fr} .dhout,.fmap,.tlegend{grid-template-columns:1fr} .seq .h,.seq .m{grid-template-columns:70px 1fr 70px} }
+@media (max-width:980px){ .paint{grid-template-columns:1fr} .dhout,.fmap,.tsteps{grid-template-columns:1fr} .seq .h,.seq .m{grid-template-columns:70px 1fr 70px} }
 </style>
 </head>
 <body>
@@ -369,7 +377,7 @@ pre .g{color:#ff9e64;font-weight:600}
   <p class="web-online" style="margin:.8em 0 0;font-size:.95rem">🌐 Versión online (GitHub Pages): <a href="https://jc-csl.github.io/ssh/" style="color:#f3b183;font-weight:700">jc-csl.github.io/ssh</a></p>
     <p class="web-online" style="margin:.6em 0 0;font-size:.95rem">💾 Para tenerla en tu disco y usarla sin conexión, clona el repositorio:</p>
     <div class="codewrap" style="max-width:720px"><pre class="sh" style="border:1px solid rgba(255,255,255,.2)"><code>git clone https://github.com/jc-csl/ssh.git   # después abre ssh/index.html</code></pre></div>
-    <div class="ia-decl"><img src="img/ia-verde.png" alt="Semáforo de uso de IA: verde, permitido" width="149" height="200"><div><b>Declaración de uso de IA</b> · Guía de uso de la IA en el aula, Centro San Luis (nivel verde). Este material es una adaptación de los apuntes propios del profesorado ("Tutorial completo de SSH" I y II); se ha utilizado IA para la redacción de los ejercicios, el formateo, los esquemas interactivos y el simulador, con revisión y validación del profesorado.</div></div>
+    <div class="ia-decl"><img src="img/ia-verde.png" alt="Semáforo de uso de IA: verde, permitido" width="149" height="200"><div><b>Declaración de uso de IA</b> · Guía de uso de la IA en el aula, Centro San Luis (nivel verde). Este material es una adaptación de los apuntes del autor; se ha utilizado IA para la redacción de los ejercicios, el formateo, los esquemas interactivos y el simulador, con revisión y validación del profesorado.</div></div>
   </div>
 </section>
 
@@ -1343,6 +1351,7 @@ exit</code></pre></div>
         <li><b>Interruptor general:</b> <code>AllowTcpForwarding yes</code>. Es el on/off de todos los túneles. Suele estar en <code>yes</code> por defecto, pero compruébalo.</li>
         <li><b>Puertas de enlace:</b> <code>GatewayPorts yes</code>. Es <b>crítico para el túnel inverso</b> <code>-R</code>: permite que el puerto abierto en el servidor escuche en <code>0.0.0.0</code> (todas las interfaces) en lugar de solo en <code>localhost</code>.</li>
       </ol>
+      <div class="callout"><b><code>PermitTunnel</code> no influye aquí.</b> Esa opción solo controla los túneles de <b>capa 3 o 2</b> (<code>ssh -w</code>, que crea interfaces <code>tun</code>/<code>tap</code>, como en la VPN con SSH de la unidad 7). Los túneles de puertos <code>-L</code>, <code>-R</code> y <code>-D</code> dependen de <code>AllowTcpForwarding</code>, aunque <code>PermitTunnel</code> siga en <code>no</code>.</div>
       <div class="codewrap"><pre class="sh"><code>sudo sshd -T | grep -Ei "allowtcpforwarding|gatewayports"
 │ allowtcpforwarding yes
 │ gatewayports no</code></pre></div>
@@ -1375,9 +1384,10 @@ exit</code></pre></div>
     </div>
     <div class="wrow" id="tunIn"></div>
     <div class="tcmd" id="tunCmd"></div>
+    <p class="tkey">Colores del comando: <b class="lo">entrada</b> (dónde se escucha) · <b class="pr">destino</b> (adónde conecta la salida) · <b class="re">servidor SSH</b></p>
     <div class="stack">
       <div class="tlegend" id="tunLeg"></div>
-      <svg id="tunSvg" viewBox="0 0 760 300" role="img" aria-label="Esquema del túnel"></svg>
+      <svg id="tunSvg" viewBox="0 0 760 330" role="img" aria-label="Esquema del túnel"></svg>
     </div>
   </div>
 </section>
@@ -1942,7 +1952,7 @@ curl ifconfig.me
     </div>
     <div class="stack">
       <div class="logos-main" style="margin:0"><div class="main" style="border:1px solid var(--line)"><img src="img/logo-sanluis.png" alt="Centro San Luis" width="500" height="110"></div></div>
-      <div class="ia-decl" style="margin:0"><img src="img/ia-verde.png" alt="Semáforo de uso de IA: verde, permitido" width="149" height="200"><div><b>Declaración de uso de IA</b> · Guía de uso de la IA en el aula, Centro San Luis (nivel verde). Adaptación de apuntes propios del profesorado; se ha utilizado IA para la redacción de los ejercicios, el formateo, los esquemas interactivos y el simulador, con revisión y validación del profesorado.</div></div>
+      <div class="ia-decl" style="margin:0"><img src="img/ia-verde.png" alt="Semáforo de uso de IA: verde, permitido" width="149" height="200"><div><b>Declaración de uso de IA</b> · Guía de uso de la IA en el aula, Centro San Luis (nivel verde). Adaptación de los apuntes del autor; se ha utilizado IA para la redacción de los ejercicios, el formateo, los esquemas interactivos y el simulador, con revisión y validación del profesorado.</div></div>
     </div>
   </div>
 </section>
@@ -2124,49 +2134,73 @@ document.addEventListener('click',e=>{ const a=e.target.closest('a[href^="#"]');
   const go=p=>{ ms.forEach(m=>m.classList.toggle('on',p===9||+m.dataset.p<=p)); $$('#seqBtns button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.p===p)); };
   $$('#seqBtns button').forEach(b=>b.addEventListener('click',()=>go(+b.dataset.p))); go(9); })();
 
-/* ── constructor de túneles ── */
+/* ── constructor de túneles ──
+   Cada caso: objetivo, ① ENTRADA (quién escucha y dónde), ② túnel cifrado, ③ SALIDA (quién abre la conexión) → DESTINO */
 const TUN={
-  L:{n:'Túnel local',f:[['lp','Puerto local','8080'],['dh','Destino (visto desde el sshd)','localhost'],['dp','Puerto destino','80'],['sv','Servidor SSH','user@server']],
-    cmd:v=>`ssh -L <span class="lo">${v.lp}</span>:<span class="re">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
-    leg:v=>[['local',`Tu PC escucha en <b>localhost:${v.lp}</b>. Pruébalo con <code>curl localhost:${v.lp}</code>.`],['remote',`El sshd reenvía a <b>${v.dh}:${v.dp}</b>. "localhost" aquí es el propio servidor.`]],
-    nodes:v=>[{x:20,y:90,w:200,h:130,k:'lo',t:'Cliente',l:['ssh client',`escucha en localhost:${v.lp}`]},{x:470,y:90,w:270,h:130,k:'re',t:'Servidor',l:['sshd']},{x:600,y:120,w:120,h:80,k:'pr',t:'',l:['Web server',`localhost:${v.dp}`]}],
-    arrows:v=>[[120,280,120,222,`curl localhost:${v.lp}`],[530,160,598,160,'']] },
-  LB:{n:'Túnel local por un bastión',f:[['lp','Puerto local','8080'],['dh','Destino (visto desde el bastión)','server'],['dp','Puerto destino','80'],['sv','Bastión','user@bastion']],
+  L:{n:'Túnel local',f:[['lp','Puerto local (entrada)','8080'],['dh','Destino (visto desde el sshd)','localhost'],['dp','Puerto destino','80'],['sv','Servidor SSH','user@server']],
     cmd:v=>`ssh -L <span class="lo">${v.lp}</span>:<span class="pr">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
-    leg:v=>[['local',`Tu PC escucha en <b>localhost:${v.lp}</b>.`],['remote',`El bastión (con pata pública y privada) abre la conexión a <b>${v.dh}:${v.dp}</b>, dentro de la red privada.`]],
-    nodes:v=>[{x:20,y:90,w:200,h:130,k:'lo',t:'Cliente',l:['ssh client',`escucha en localhost:${v.lp}`]},{x:430,y:100,w:110,h:110,k:'re',t:'Bastión',l:['sshd']},{x:600,y:110,w:140,h:90,k:'pr',t:v.dh,l:['Web server',`0.0.0.0:${v.dp}`]}],
-    groups:[{x:420,y:60,w:330,h:200,t:'Red privada'}], arrows:v=>[[120,280,120,222,`curl localhost:${v.lp}`],[540,155,598,155,'']] },
-  R:{n:'Túnel inverso',f:[['rp','Puerto en el gateway','8080'],['dh','Destino (visto desde tu PC)','localhost'],['dp','Puerto destino','80'],['sv','Gateway (servidor público)','user@gateway']],
-    cmd:v=>`ssh -R <span class="re">0.0.0.0:${v.rp}</span>:<span class="lo">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
-    leg:v=>[['remote',`El gateway escucha en <b>0.0.0.0:${v.rp}</b> (con <code>GatewayPorts yes</code>; sin él, solo 127.0.0.1).`],['local',`Tu cliente ssh reenvía a <b>${v.dh}:${v.dp}</b>: tu web, aunque estés detrás de un firewall.`]],
-    nodes:v=>[{x:20,y:90,w:250,h:130,k:'lo',t:'Cliente',tx:215,l:['ssh client']},{x:40,y:120,w:110,h:80,k:'pr',t:'',l:['Web server',`localhost:${v.dp}`]},{x:500,y:90,w:220,h:130,k:'re',t:'Gateway',l:['sshd',`escucha en 0.0.0.0:${v.rp}`]}],
-    groups:[{x:10,y:60,w:270,h:200,t:'Red privada'}], arrows:v=>[[750,280,722,190,`curl gateway:${v.rp}`],[178,160,152,160,'']], note:'echo "GatewayPorts yes" >> sshd_config' },
-  RS:{n:'Túnel inverso hacia otro equipo',f:[['rp','Puerto en el gateway','8080'],['dh','Destino (visto desde tu PC)','server'],['dp','Puerto destino','80'],['sv','Gateway','user@gateway']],
-    cmd:v=>`ssh -R <span class="re">0.0.0.0:${v.rp}</span>:<span class="pr">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
-    leg:v=>[['remote',`El gateway escucha en <b>0.0.0.0:${v.rp}</b>.`],['local',`Tu PC reenvía a <b>${v.dh}:${v.dp}</b>, otro equipo de tu red privada.`]],
-    nodes:v=>[{x:20,y:100,w:130,h:110,k:'pr',t:v.dh,l:['Web server',`0.0.0.0:${v.dp}`]},{x:175,y:100,w:110,h:110,k:'lo',t:'Cliente',l:['ssh client']},{x:500,y:90,w:220,h:130,k:'re',t:'Gateway',l:['sshd',`escucha en 0.0.0.0:${v.rp}`]}],
-    groups:[{x:10,y:60,w:285,h:200,t:'Red privada'}], arrows:v=>[[750,280,722,190,`curl gateway:${v.rp}`],[175,155,152,155,'']], note:'echo "GatewayPorts yes" >> sshd_config' },
-  D:{n:'Proxy SOCKS',f:[['lp','Puerto SOCKS local','1080'],['sv','Servidor SSH','user@server']],
+    goal:v=>`Usar <b>en tu PC</b> un servicio que solo se ve desde el servidor (por ejemplo, uno que escucha en su <code>localhost</code>).`,
+    steps:v=>[`Tu PC escucha en <b>localhost:${v.lp}</b>. Las apps de tu PC se conectan ahí: <code>curl localhost:${v.lp}</code>.`,`Lo que entra viaja cifrado dentro de la conexión SSH, de tu PC al servidor.`,`El <b>sshd del servidor</b> abre la conexión a <b>${v.dh}:${v.dp}</b>. Ojo: "localhost" aquí es <b>el propio servidor</b>.`],
+    N:v=>({cli:{x:30,y:120,w:190,h:120,t:'Tu PC',s:'ssh (cliente)'},srv:{x:450,y:120,w:290,h:120,t:'Servidor',s:'sshd',lx:510},tgt:{x:585,y:145,w:140,h:80,l:[`${v.dh}:${v.dp}`],sub:'mismo equipo'},entry:'cli',lis:`localhost:${v.lp}`,user:[125,`curl localhost:${v.lp}`]}) },
+  LB:{n:'Túnel local por un bastión',f:[['lp','Puerto local (entrada)','8080'],['dh','Destino (visto desde el bastión)','server'],['dp','Puerto destino','80'],['sv','Bastión','user@bastion']],
+    cmd:v=>`ssh -L <span class="lo">${v.lp}</span>:<span class="pr">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
+    goal:v=>`Llegar desde tu PC a un equipo de una <b>red privada</b> (<code>${v.dh}</code>) a la que solo llega el bastión.`,
+    steps:v=>[`Tu PC escucha en <b>localhost:${v.lp}</b>: <code>curl localhost:${v.lp}</code>.`,`Viaja cifrado hasta el bastión, la única máquina con pata en las dos redes.`,`El <b>sshd del bastión</b> abre la conexión a <b>${v.dh}:${v.dp}</b>, dentro de la red privada. Ese último tramo ya no va cifrado.`],
+    N:v=>({cli:{x:30,y:120,w:190,h:120,t:'Tu PC',s:'ssh (cliente)'},srv:{x:430,y:120,w:140,h:120,t:'Bastión',s:'sshd'},tgt:{x:610,y:135,w:130,h:90,l:[v.dh,`:${v.dp}`]},entry:'cli',lis:`localhost:${v.lp}`,user:[125,`curl localhost:${v.lp}`],groups:[{x:415,y:82,w:335,h:222,t:'Red privada'}]}) },
+  R:{n:'Túnel inverso',f:[['rp','Puerto en el gateway (entrada)','8080'],['dh','Destino (visto desde tu PC)','localhost'],['dp','Puerto destino','80'],['sv','Gateway (servidor público)','user@gateway']],
+    cmd:v=>`ssh -R <span class="lo">0.0.0.0:${v.rp}</span>:<span class="pr">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
+    goal:v=>`<b>Publicar</b> un servicio de tu PC (detrás de NAT o de un firewall) a través de un servidor público: los de fuera entran por el gateway.`,
+    steps:v=>[`El <b>gateway</b> escucha en <b>0.0.0.0:${v.rp}</b> (necesita <code>GatewayPorts yes</code>; sin él, solo en 127.0.0.1). Desde fuera: <code>curl gateway:${v.rp}</code>.`,`Viaja cifrado en sentido contrario, del gateway a tu PC, por la conexión SSH que <b>abrió tu PC</b>.`,`Tu <b>cliente ssh</b> abre la conexión a <b>${v.dh}:${v.dp}</b>: "localhost" aquí es <b>tu PC</b>.`],
+    N:v=>({cli:{x:20,y:120,w:290,h:120,t:'Tu PC',s:'ssh (cliente)',lx:245},srv:{x:520,y:120,w:220,h:120,t:'Gateway',s:'sshd'},tgt:{x:35,y:145,w:140,h:80,l:[`${v.dh}:${v.dp}`],sub:'mismo equipo'},entry:'srv',lis:`0.0.0.0:${v.rp}`,user:[630,`curl gateway:${v.rp}`],groups:[{x:8,y:82,w:315,h:222,t:'Red privada'}],note:'GatewayPorts yes en el gateway'}) },
+  RS:{n:'Túnel inverso hacia otro equipo',f:[['rp','Puerto en el gateway (entrada)','8080'],['dh','Destino (visto desde tu PC)','server'],['dp','Puerto destino','80'],['sv','Gateway','user@gateway']],
+    cmd:v=>`ssh -R <span class="lo">0.0.0.0:${v.rp}</span>:<span class="pr">${v.dh}:${v.dp}</span> <span class="re">${v.sv}</span>`,
+    goal:v=>`Publicar en el gateway un servicio de <b>otro equipo</b> de tu red privada (<code>${v.dh}</code>), usando tu PC de puente.`,
+    steps:v=>[`El <b>gateway</b> escucha en <b>0.0.0.0:${v.rp}</b>: <code>curl gateway:${v.rp}</code>.`,`Viaja cifrado del gateway a tu PC, por la conexión SSH que abrió tu PC.`,`Tu <b>cliente ssh</b> abre la conexión a <b>${v.dh}:${v.dp}</b>, otro equipo de tu red.`],
+    N:v=>({cli:{x:185,y:120,w:130,h:120,t:'Tu PC',s:'ssh (cliente)'},srv:{x:520,y:120,w:220,h:120,t:'Gateway',s:'sshd'},tgt:{x:20,y:135,w:130,h:90,l:[v.dh,`:${v.dp}`]},entry:'srv',lis:`0.0.0.0:${v.rp}`,user:[630,`curl gateway:${v.rp}`],groups:[{x:8,y:82,w:315,h:222,t:'Red privada'}],note:'GatewayPorts yes en el gateway'}) },
+  D:{n:'Proxy SOCKS',f:[['lp','Puerto SOCKS local (entrada)','1080'],['sv','Servidor SSH','user@server']],
     cmd:v=>`ssh -D <span class="lo">${v.lp}</span> <span class="re">${v.sv}</span>`,
-    leg:v=>[['local',`Tu PC escucha en <b>localhost:${v.lp}</b> como proxy SOCKS5 (navegador, curl --socks5, tsocks).`],['remote','El destino lo decide cada conexión: el sshd la abre hacia Internet con <b>su</b> IP.']],
-    nodes:v=>[{x:20,y:90,w:200,h:130,k:'lo',t:'Cliente',l:['ssh client',`SOCKS en localhost:${v.lp}`]},{x:470,y:90,w:120,h:130,k:'re',t:'Servidor',l:['sshd']},{x:630,y:110,w:115,h:90,k:'net',t:'',l:['Internet','cualquier destino']}],
-    arrows:v=>[[120,280,120,222,'navegador / curl'],[590,155,628,155,'']] }
+    goal:v=>`<b>Cambiar tu IP de origen</b> al navegar: las webs te ven con la IP del servidor.`,
+    steps:v=>[`Tu PC escucha en <b>localhost:${v.lp}</b> como proxy SOCKS5. El navegador (o <code>curl --socks5-hostname</code>) le dice a qué web quiere ir.`,`Viaja cifrado hasta el servidor.`,`El <b>sshd</b> abre la conexión a <b>cada destino que se pida</b>, con <b>su</b> IP pública.`],
+    N:v=>({cli:{x:30,y:120,w:190,h:120,t:'Tu PC',s:'ssh (cliente)'},srv:{x:430,y:120,w:150,h:120,t:'Servidor',s:'sshd'},tgt:{x:620,y:135,w:120,h:90,l:['Internet','(cualquier web)'],net:true},entry:'cli',lis:`localhost:${v.lp}`,user:[125,'navegador / curl']}) }
 };
 let tk='L'; const tv={};
-function drawTun(){ const T=TUN[tk], svg=$('#tunSvg'); if(!svg) return; const v=tv[tk];
-  const col={lo:css('--ok'),re:css('--indigo'),pr:css('--bad'),net:css('--muted')}, ink=css('--ink'), mu=css('--muted'), sf=css('--surface');
-  let h=''; (T.groups||[]).forEach(g=>{ h+=`<rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="10" fill="none" stroke="${mu}" stroke-width="2" stroke-dasharray="7 6"/><text x="${g.x+g.w/2}" y="${g.y+g.h-10}" text-anchor="middle" font-family="Source Sans 3,sans-serif" font-size="14" fill="${mu}">${esc(g.t)}</text>`; });
-  const N=T.nodes(v), a=N.find(n=>n.k==='lo'), b=N.find(n=>n.k==='re');
-  const x1=a.x+a.w, x2=b.x; h+=`<rect x="${Math.min(x1,x2)+8}" y="142" width="${Math.abs(x2-x1)-16}" height="26" rx="13" fill="${css('--surface-2')}" stroke="${mu}" stroke-width="2"/><text x="${(x1+x2)/2}" y="133" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="14" font-weight="600" fill="${ink}">túnel SSH</text>`;
-  N.forEach(n=>{ const c=col[n.k]; h+=`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${c}" fill-opacity="${n.k==='pr'?.85:.14}" stroke="${c}" stroke-width="2.5"/>`;
-    if(n.t) h+=`<text x="${n.x+n.w/2}" y="${n.y-8}" text-anchor="middle" font-family="Archivo,sans-serif" font-weight="800" font-size="16" fill="${ink}">${esc(n.t)}</text>`;
-    n.l.forEach((t,i)=>h+=`<text x="${n.tx||n.x+n.w/2}" y="${n.y+n.h/2+(i-(n.l.length-1)/2)*20+5}" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="${i?12:14}" font-weight="${i?400:700}" fill="${n.k==='pr'?'#fff':ink}">${esc(t)}</text>`); });
-  T.arrows(v).forEach(([x1,y1,x2,y2,t])=>{ h+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${ink}" stroke-width="2" marker-end="url(#ah)"/>`; if(t) h+=`<text x="${x1}" y="${y1+16}" text-anchor="${x1>600?'end':'middle'}" font-family="JetBrains Mono,monospace" font-size="13" fill="${ink}">${esc(t)}</text>`; });
-  if(T.note) h+=`<text x="740" y="25" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="12" fill="${mu}">${esc(T.note)}</text>`;
-  svg.innerHTML=`<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="${ink}"/></marker></defs>`+h;
-  $('#tunCmd').innerHTML=T.cmd(Object.fromEntries(Object.entries(v).map(([k,x])=>[k,esc(x)])));
-  $('#tunLeg').innerHTML=T.leg(Object.fromEntries(Object.entries(v).map(([k,x])=>[k,esc(x)]))).map(([k,t])=>`<div class="card ${k==='local'?'ok':'ind'}"><b>${k==='local'?'Dirección "local"':'Dirección "remota"'}</b><br>${t}</div>`).join('');
-  svg.setAttribute('aria-label','Esquema: '+T.n); }
+function drawTun(){ const T=TUN[tk], svg=$('#tunSvg'); if(!svg) return; const v=tv[tk], N=T.N(v);
+  const C={en:css('--ok'),tu:css('--indigo'),ex:css('--warn'),tg:css('--bad'),mu:css('--muted'),ink:css('--ink'),sf:css('--surface')};
+  const F='JetBrains Mono,monospace', D='Archivo,sans-serif', B='Source Sans 3,sans-serif';
+  const tx=(x,y,t,o={})=>`<text x="${x}" y="${y}" text-anchor="${o.a||'middle'}" font-family="${o.f||F}" font-size="${o.s||13}" font-weight="${o.w||400}" fill="${o.c||C.ink}">${esc(t)}</text>`;
+  const pill=(x,y,t,c,a)=>{ const w=t.length*7.4+18, x0=a==='end'?x-w:a==='mid'?x-w/2:x; return `<rect x="${x0}" y="${y-15}" width="${w}" height="22" rx="11" fill="${c}"/>`+tx(x0+w/2,y+1,t,{c:'#fff',w:700,s:12}); };
+  const num=(x,y,n,c)=>`<circle cx="${x}" cy="${y}" r="12" fill="${c}"/>`+tx(x,y+5,n,{c:'#fff',w:800,s:14,f:D});
+  const arrow=(x1,y1,x2,y2,c,m,w)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="${w||2.5}" marker-end="url(#${m})"/>`;
+  let h=''; (N.groups||[]).forEach(g=>{ h+=`<rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="12" fill="none" stroke="${C.mu}" stroke-width="2" stroke-dasharray="7 6"/>`+tx(g.x+g.w/2,g.y+g.h-9,g.t,{f:B,s:14,c:C.mu}); });
+  const E=N.entry==='cli'?N.cli:N.srv, X=N.entry==='cli'?N.srv:N.cli, rev=N.entry==='srv';
+  // ② tubo del túnel entre las dos máquinas, con el sentido en que viajan los datos
+  const a=N.cli.x+N.cli.w, b=N.srv.x, my=180;
+  h+=`<rect x="${a+6}" y="${my-16}" width="${b-a-12}" height="32" rx="16" fill="${C.tu}" fill-opacity=".16" stroke="${C.tu}" stroke-width="2"/>`;
+  h+=arrow(rev?b-18:a+18,my,rev?a+22:b-22,my,C.tu,'ahi',3);
+  h+=num((a+b)/2,my-34,'2',C.tu)+tx((a+b)/2,my-54,'túnel SSH cifrado',{w:700,s:13,c:C.tu});
+  h+=tx((a+b)/2,my+34,'conexión SSH abierta',{s:11,c:C.mu})+tx((a+b)/2,my+48,'por tu PC → puerto 22',{s:11,c:C.mu});
+  // máquinas
+  [N.cli,N.srv].forEach(n=>{ h+=`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="12" fill="${C.sf}" stroke="${C.ink}" stroke-opacity=".55" stroke-width="2"/>`+tx(n.x+n.w/2,n.y-10,n.t,{f:D,w:800,s:16})+tx(n.lx||n.x+n.w/2,n.y+n.h-14,n.s,{s:12,c:C.mu}); });
+  // destino
+  const G=N.tgt, gc=G.net?C.mu:C.tg;
+  h+=`<rect x="${G.x}" y="${G.y}" width="${G.w}" height="${G.h}" rx="10" fill="${gc}" fill-opacity=".12" stroke="${gc}" stroke-width="2.5"/>`+pill(G.x+G.w/2,G.y-1,'DESTINO',gc,'mid');
+  G.l.forEach((t,i)=>h+=tx(G.x+G.w/2,G.y+G.h/2+8+(i-(G.l.length-1)/2)*18,t,{w:700,s:13}));
+  if(G.sub) h+=tx(G.x+G.w/2,G.y+G.h-6,`(${G.sub})`,{s:10,c:C.mu});
+  // ① entrada: quién escucha y quién se conecta a ella
+  h+=pill(N.entry==='cli'?E.x+8:E.x+E.w-8,E.y+24,'① ENTRADA',C.en,N.entry==='cli'?'start':'end');
+  const ecx=E.x+E.w/2; h+=tx(ecx,E.y+60,'escucha en',{s:12,w:700,c:C.en})+tx(ecx,E.y+80,N.lis,{s:14,w:700,c:C.en});
+  const [ux,ut]=N.user; h+=arrow(ux,300,ux,E.y+E.h+4,C.en,'ahe')+tx(ux,320,ut,{w:700,s:13,c:C.en,a:ux>600?'end':'middle'});
+  // ③ salida → destino
+  const sx=X===N.srv?(N.srv.lx||N.srv.x+N.srv.w/2):(N.cli.lx||N.cli.x+N.cli.w/2), sy=X.y+X.h/2+4;
+  h+=pill(sx,X.y+24,'③ SALIDA',C.ex,'mid')+tx(sx,sy+4,X===N.srv?'sshd abre':'ssh abre',{s:12,w:700,c:C.ex})+tx(sx,sy+20,'la conexión',{s:12,w:700,c:C.ex});
+  const tL=G.x+G.w/2<sx; h+=arrow(tL?sx-42:sx+42,sy+10,tL?G.x+G.w+4:G.x-4,sy+10,C.ex,'ahx');
+  if(N.note) h+=tx(750,24,N.note,{a:'end',s:12,c:C.mu});
+  const mk=(id,c)=>`<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="${c}"/></marker>`;
+  svg.innerHTML=`<defs>${mk('ahe',C.en)}${mk('ahx',C.ex)}${mk('ahi',C.tu)}</defs>`+h;
+  const ev=Object.fromEntries(Object.entries(v).map(([k,x])=>[k,esc(x)]));
+  $('#tunCmd').innerHTML=T.cmd(ev); const st=T.steps(ev);
+  $('#tunLeg').innerHTML=`<p class="tgoal"><b>Objetivo:</b> ${T.goal(ev)}</p><ol class="tsteps"><li class="en"><b>① Entrada</b>${st[0]}</li><li class="tu"><b>② Túnel</b>${st[1]}</li><li class="ex"><b>③ Salida → destino</b>${st[2]}</li></ol>`;
+  svg.setAttribute('aria-label',`Esquema: ${T.n}. Entrada en ${E.t}, salida en ${X.t}, destino ${G.l.join(' ')}.`); }
 function pickTun(k){ tk=k; const T=TUN[k]; tv[k]=tv[k]||Object.fromEntries(T.f.map(f=>[f[0],f[2]]));
   $('#tunIn').innerHTML=T.f.map(([id,l])=>`<label>${l} <input data-f="${id}" value="${esc(tv[k][id])}"></label>`).join('');
   $$('#tunIn input').forEach(i=>i.addEventListener('input',()=>{ tv[tk][i.dataset.f]=i.value; drawTun(); }));
