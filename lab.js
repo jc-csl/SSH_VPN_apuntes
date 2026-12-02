@@ -79,6 +79,15 @@ account    required     pam_nologin.so
 `;
 
 /* ── tokenizador ── */
+// texto pegado en la terminal → órdenes, como bash: salta líneas vacías y comentarios; une los here-doc (<< EOF … EOF)
+function splitScript(t){ const out=[]; let h=null;
+  for(const l of t.replace(/\r/g,'').split('\n')){
+    if(h){ if(l.trim()===h.tag){ out.push(h); h=null; } else h.body+=l+'\n'; continue; }
+    const v=l.trim(); if(!v||v.startsWith('#')) continue;
+    const m=v.match(/<<-?\s*['"]?(\w+)['"]?/); if(m) h={line:v,tag:m[1],body:''}; else out.push({line:v}); }
+  if(h) out.push(h); return out; }
+// lo que copia el botón Copiar (igual que en la página): sin salidas │ ni comentarios al final de línea
+const copyText=raw=>raw.split('\n').filter(l=>!/^│/.test(l)).map(l=>l.replace(/\s{2,}#\s.*$/,'')).join('\n').trim();
 function tokenize(line){ const T=[]; let i=0, cur=null; const push=()=>{ if(cur){ T.push(cur); cur=null; } };
   while(i<line.length){ const ch=line[i];
     if(ch==='"'||ch==="'"){ const e=line.indexOf(ch,i+1), s=e<0?line.slice(i+1):line.slice(i+1,e); cur=cur||{v:'',q:''}; cur.v+=s; cur.q+=ch; i=e<0?line.length:e+1; continue; }
@@ -397,7 +406,10 @@ C.id=s=>say(s.user==='root'?'uid=0(root) gid=0(root) groups=0(root)':`uid=1000($
 C.history=()=>E.hist.forEach((h,i)=>say(String(i+1).padStart(5)+'  '+h.cmd));
 C.uptime=()=>say(' 09:41:07 up 3 days,  2:17,  1 user,  load average: 0.08, 0.03, 0.01');
 C.wsl=()=>say('Ya estás en la terminal Linux (WSL) del laboratorio.','m');
-C.cd=(s,a)=>{ const p=a[0]?a[0]:s.home; const L=loc(s,p); if(!isDir(L.M,L.p)) die(`bash: cd: ${p}: No such file or directory`); if((L.p.startsWith('/root')&&s.user!=='root')||!dirOk({...L,p:L.p+'/x'})) die(`bash: cd: ${p}: Permission denied`); s.cwd=norm(s.cwd,p); };
+const cdOk=(s,L)=>!(L.p.startsWith('/root')&&s.user!=='root')&&dirOk({...L,p:L.p+'/x'});
+const ROOTSH=p=>`(Simulador) Es una carpeta solo de root. Usa rutas completas con sudo (sudo ls ${p}${p==='/etc/wireguard'?`, sudo nano ${p}/wg0.conf`:''}) o abre una shell de root con sudo -i, haz cd ${p} y sal con exit.`;
+C.cd=(s,a)=>{ const p=a[0]?a[0]:s.home; const L=loc(s,p); if(!isDir(L.M,L.p)) die(`bash: cd: ${p}: No such file or directory`); if(!cdOk(s,L)) die(`bash: cd: ${p}: Permission denied
+`+ROOTSH(L.p)); s.cwd=norm(s.cwd,p); };
 C.ls=(s,a)=>{ const fl=a.filter(x=>x.startsWith('-')).join(''), ps=a.filter(x=>!x.startsWith('-')); const all=/a/.test(fl), long=/l/.test(fl);
   for(const p of ps.length?ps:['.']){ const L=loc(s,p);
     if(isFile(L.M,L.p)){ say(long?lsl(L.M,L.p,p):p); continue; }
@@ -455,7 +467,11 @@ C.sudo=async(s,a,stdin,toks)=>{ if(!a.length) die('usage: sudo -h | -K | -k | -V
   if(s.user!=='root'){ if(!U.sudo) die(`${s.user} is not in the sudoers file.  This incident will be reported.`);
     if(!s.sudo&&!U.nopass){ let ok=false; for(let i=0;i<3&&!ok;i++){ const v=await ask(`[sudo] password for ${s.user}: `,true); ok=v===U.pass; if(!ok&&i<2) say('Sorry, try again.'); } if(!ok) die('sudo: 3 incorrect password attempts'); }
     s.sudo=true; }
-  if(a[0]==='-i'||(a[0]==='su'&&a.length<=2)){ E.stack.push(sess(s.M,'root',{parentSudo:true})); return 0; }
+  // cd es interna de bash: sudo no la encuentra (y aunque la ejecutara, no cambiaría la carpeta de tu terminal)
+  if(a[0]==='cd') die(`sudo: cd: command not found
+`+ROOTSH(a[1]?loc(s,a[1]).p:'/etc/wireguard'));
+  // shells de root: -i y "su -" empiezan en /root; -s, bash, sh y "su" se quedan en la carpeta actual
+  if(a[0]==='-i'||(a[0]==='su'&&a.length<=2)||(['-s','bash','sh'].includes(a[0])&&a.length===1)){ E.stack.push(sess(s.M,'root',{parentSudo:true,...(a[0]==='-i'||a[1]==='-'?{}:{cwd:s.cwd})})); return 0; }
   const r=sess(s.M,'root',{cwd:s.cwd,agent:s.agent,umask:s.umask}); return runCmd(r,toks.slice(a[0]==='-E'?1:0).map(t=>t.q?t:{v:t.v.replace(/^~(?=\/|$)/,s.home),q:''}),stdin); };
 C.su=(s,a)=>{ if(s.user!=='root') die('su: Authentication failure'); };
 C.exit=s=>{ if(E.stack.length<2){ say('(Estás en tu PC: no hay sesión remota que cerrar.)','m'); return; }
@@ -1280,16 +1296,37 @@ function setup(spec){ E.M={}; E.keys={}; E.stack=[]; E.tuns=[]; E.procs=[]; E.lo
   S.write('pc','/home/alumno/Descargas/labsuser.pem',privText(pem,true),0o644);
   E.stack=[sess(E.M.pc,'alumno')];
   try{ if(spec&&spec.setup) spec.setup(S,E); }catch(e){ return e; }
-  E.hist=[]; E.out=[]; E.seen=[]; E.traffic=[]; E.flags={}; A.flags=E.flags; return null; }
+  E.hist=[]; E.out=[]; E.seen=[]; E.traffic=[]; E.flags={}; A.flags=E.flags; E.vars=(spec&&spec.vars)||{}; return null; }
 
 async function run(line,body){ const s=cur(); const rec={cmd:line,ok:true,m:s.M.name,user:s.user,shape:SHAPE(tokenize(line).filter(t=>!t.op).map(t=>t.v))}; E.hist.push(rec);
+  // un <MARCADOR> de la plantilla sin cambiar: se avisa en vez de ejecutarlo (en bash sería una redirección rara)
+  const ph=(line+'\n'+(body||'')).match(/<([A-Z][A-Z0-9_]*)>/);
+  if(ph){ const v=E.vars[ph[1]]; say(`(Simulador) Cambia <${ph[1]}> por tu valor${v?`: ${v[1]}; en este laboratorio, ${v[0]}`:''}. No se ha ejecutado nada${/<</.test(line)?' (el fichero no se ha escrito)':''}.`,'m'); rec.ok=false; return 1; }
   E.wgWhy=null; let code=1; try{ code=await runLine(s,line,body); } catch(e){ if(!(e instanceof Fail)) { console.error(e); say('(error interno del simulador: '+e.message+')','e'); } }
   if(code!==0&&E.wgWhy) say(`(Simulador) ${E.wgWhy}`,'m'); E.wgWhy=null;
   rec.ok=code===0; return code; }
-return { E, A, run, setup, prompt:()=>prompt(),
+// Tab: completa el comando o la ruta de la última palabra (shortcut: no entiende comillas ni variables)
+function complete(line){ const s=cur(), m=line.match(/^(.*?)(\S*)$/), head=m[1], w=m[2], none={line,opts:[]}; if(s.sftp) return none;
+  let names, dirs=new Set();
+  if(/^\s*$|[|;&]\s*$|(^|[|;&]\s*)sudo(\s+-\w+)*\s+$/.test(head)&&!w.includes('/')) names=Object.keys(C).filter(k=>k!=='gedit-text'&&(!C[k].pkg||s.M.pkgs.has(C[k].pkg)));
+  else { const dp=w.slice(0,w.lastIndexOf('/')+1), L=loc(s,(dp||'.').replace(/^~(?=\/|$)/,s.home));
+    // con sudo delante se completa también dentro de carpetas de root (bash real no lo haría)
+    if(!isDir(L.M,L.p)||(!/\bsudo\s/.test(head)&&!cdOk(s,L))) return none;
+    const pre=L.p==='/'?'/':L.p+'/', kids=k=>k.startsWith(pre)&&k.length>pre.length&&!k.slice(pre.length).includes('/');
+    [...L.M.d].filter(kids).forEach(k=>dirs.add(k.slice(pre.length)));
+    names=[...dirs,...Object.keys(L.M.f).filter(kids).map(k=>k.slice(pre.length))].map(n=>dp+n); dirs=new Set([...dirs].map(n=>dp+n)); }
+  const base=w.slice(w.lastIndexOf('/')+1), hid=base.startsWith('.');
+  const ms=[...new Set(names)].filter(n=>n.startsWith(w)&&(hid||!n.slice(n.lastIndexOf('/')+1).startsWith('.'))).sort();
+  if(!ms.length) return none;
+  if(ms.length===1) return {line:head+ms[0]+(dirs.has(ms[0])?'/':' '),opts:[]};
+  let c=ms[0]; for(const n of ms) while(!n.startsWith(c)) c=c.slice(0,-1);
+  return c.length>w.length?{line:head+c,opts:[]}:{line,opts:ms.map(n=>n.slice(n.lastIndexOf('/')+1)+(dirs.has(n)?'/':''))}; }
+return { E, A, run, setup, complete, prompt:()=>prompt(),
   takeOut(){ const o=E.out; E.out=[]; return o; },
-  saveEdit(t){ const ed=E.edit; E.edit=null; if(ed.ro){ say(`[ Error writing ${ed.L.p}: Permission denied ]`,'e'); return; } wr(ed.L.M,ed.L.p,t.endsWith('\n')?t:t+'\n',isFile(ed.L.M,ed.L.p)?null:0o666&~(ed.um??0o022)); say(`[ Wrote ${t.split('\n').length} lines ]`,'m'); },
-  cancelEdit(){ E.edit=null; }, sessions:()=>E.stack };
+  // keep: guarda sin salir del editor (Ctrl+O de nano)
+  saveEdit(t,keep){ const ed=E.edit; E.edit=keep?ed:null; if(ed.ro){ say(`[ Error writing ${ed.L.p}: Permission denied ]`,'e'); return; } wr(ed.L.M,ed.L.p,t.endsWith('\n')?t:t+'\n',isFile(ed.L.M,ed.L.p)?null:0o666&~(ed.um??0o022)); ed.text=t; say(`[ Wrote ${t.split('\n').length} lines ]`,'m');
+    const ph=t.match(/<([A-Z][A-Z0-9_]*)>/), v=ph&&E.vars[ph[1]]; if(ph) say(`(Simulador) Guardado, pero ${ed.L.p} aún tiene <${ph[1]}> sin cambiar${v?`: ${v[1]}; en este laboratorio, ${v[0]}`:''}.`,'m'); },
+  cancelEdit(changed=true){ const ed=E.edit; E.edit=null; if(ed&&(changed||!isFile(ed.L.M,ed.L.p))) say(`(Simulador) Has salido sin guardar: ${isFile(ed.L.M,ed.L.p)?`${ed.L.p} no ha cambiado`:`${ed.L.p} no se ha creado`}. Para guardar: Ctrl+X, Y y Enter (o «Guardar y salir»).`,'m'); }, sessions:()=>E.stack };
 }
 
 /* ════════════════ ejercicios ════════════════ */
@@ -1368,6 +1405,26 @@ PersistentKeepalive = 25
 `;
 const SITE_A=siteConf('a','10.0.0.1/30','host-a','eth0','$(ssh sede-b "sudo cat /etc/wireguard/host-b.pub")','sede-b.ddns.net:18026','172.26.44.0/24, 10.0.0.0/30');
 const SITE_B=siteConf('b','10.0.0.2/30','host-b','ens18','$(ssh sede-a "sudo cat /etc/wireguard/host-a.pub")','sede-a.ddns.net:18820','192.168.1.0/24, 10.0.0.0/30');
+// plantillas del editor (botones bajo nano): mismo texto que las del enunciado de e-wg-cs
+const TPL_SRV=`[Interface]
+Address = <VPN_SERVIDOR>/24
+ListenPort = <PUERTO>
+PrivateKey = <CLAVE_PRIVADA_SERVIDOR>
+
+[Peer]
+PublicKey = <CLAVE_PUBLICA_CLIENTE>
+AllowedIPs = <VPN_CLIENTE>/32`;
+const TPL_CLI=`[Interface]
+Address = <VPN_CLIENTE>/24
+PrivateKey = <CLAVE_PRIVADA_CLIENTE>
+
+[Peer]
+PublicKey = <CLAVE_PUBLICA_SERVIDOR>
+Endpoint = <IP_SERVIDOR>:<PUERTO>
+AllowedIPs = <RED_VPN>
+PersistentKeepalive = 25`;
+// sede site-to-site para nano: la clave privada la lee PostUp del fichero .key; solo hay que pegar la pública de la otra sede
+const tplSite=(me,o,addr)=>siteConf(me,addr,'host-'+me,`<LAN_${me.toUpperCase()}>`,`<CLAVE_PUBLICA_SEDE_${o.toUpperCase()}>`,`<DNS_${o.toUpperCase()}>:<PUERTO_${o.toUpperCase()}>`,`<RED_${o.toUpperCase()}>, 10.0.0.0/30`).replace(/\n$/,'');
 const SPECS={
 'e-primera':{ note:`Estás en tu PC (<code>alumno@pc-aula</code>). El servidor del aula es <code>${SERVER}</code>; usuario <code>alumno</code>, contraseña <code>alumno</code>.`,
   checks:[['Has iniciado sesión en el servidor con contraseña',A=>A.logins({to:'server',user:'alumno'}).length>0],
@@ -1523,6 +1580,7 @@ const SPECS={
     ['Servidor: wg0 activa con 10.8.0.1/24, ListenPort 51820 y arranque automático',A=>{ const W=A.wg('srv','wg0'); return W&&W.addr.includes('10.8.0.1/24')&&W.port===51820&&W.svc&&A.m('srv').enabled.has('wg-quick@wg0'); },'sudo systemctl enable --now wg-quick@wg0 (enable = al arrancar; --now = y ahora)'],
     ['Servidor: el [Peer] del cliente lleva su clave pública y AllowedIPs = 10.8.0.2/32',A=>{ const W=A.wg('srv','wg0'), P=A.wg('pc','wg0'); return W&&P&&P.priv&&W.peers.some(p=>p.pub===A.wgPub(P.priv)&&p.allowed.join()==='10.8.0.2/32'); },'En el servidor, cada cliente es un [Peer] con SU IP del túnel en /32'],
     ['Cliente: wg0 con 10.8.0.2/24 y Endpoint 203.0.113.10:51820',A=>{ const W=A.wg('pc','wg0'); return W&&W.addr.includes('10.8.0.2/24')&&W.peers.some(p=>p.ep&&p.ep.ip===SRV_IP&&p.ep.port===51820); }],
+    ['Cliente: peer con la pública del servidor, AllowedIPs = 10.8.0.0/24 y PersistentKeepalive = 25',A=>{ const W=A.wg('pc','wg0'), S=A.wg('srv','wg0'); return W&&S&&S.priv&&W.peers.some(p=>p.pub===A.wgPub(S.priv)&&p.allowed.join()==='10.8.0.0/24'&&p.ka===25); },'En el cliente, pega la clave pública del servidor y revisa AllowedIPs y PersistentKeepalive'],
     ['Handshake hecho y comprobado con wg show en los dos extremos',A=>A.hs(A.wg('pc','wg0'),A.wg('srv','wg0'))&&A.ran(WGSHOW,'pc')&&(A.ran(WGSHOW,'srv')||A.ran(/^ssh .*\bwg\b/,'pc')),'wg show necesita root: sudo wg show. Busca "latest handshake"'],
     ['IP del túnel comprobada con ip a en el cliente y en el servidor',A=>A.ran(IPA,'pc')&&(A.ran(IPA,'srv')||A.ran(/^ssh .*\bip (-\w+ )*a/,'pc'))],
     ['ping por el túnel en los dos sentidos (10.8.0.1 ⇄ 10.8.0.2)',A=>A.seen({ping:'10.8.0.1',from:'pc'}).length>0&&A.seen({ping:'10.8.0.2',from:'srv'}).length>0]],
@@ -1531,7 +1589,15 @@ const SPECS={
     {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.1/24\nListenPort = 51820\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n# cliente1\n[Peer]\nPublicKey = $(cat cliente.pub)\nAllowedIPs = 10.8.0.2/32\n'},
     'sudo chmod 600 /etc/wireguard/wg0.conf','sudo systemctl enable --now wg-quick@wg0','sudo wg show','ip a show wg0','exit',
     {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.2/24\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n[Peer]\nPublicKey = $(ssh servidor "sudo cat /etc/wireguard/public.key")\nEndpoint = 203.0.113.10:51820\nAllowedIPs = 10.8.0.0/24\nPersistentKeepalive = 25\n'},
-    'sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo wg show','ip a show wg0','ping -c 3 10.8.0.1','ssh servidor "ping -c 3 10.8.0.2"','ssh servidor "sudo wg show"'], ans:['alumno'] },
+    'sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo wg show','ip a show wg0','ping -c 3 10.8.0.1','ssh servidor "ping -c 3 10.8.0.2"','ssh servidor "sudo wg show"'], ans:['alumno'],
+  tpl:[['wg0.conf del servidor',TPL_SRV],['wg0.conf del cliente',TPL_CLI]],
+  vars:{IP_SERVIDOR:[SRV_IP,'IP pública (o DNS) del servidor'],PUERTO:['51820','puerto UDP de WireGuard en el servidor'],VPN_SERVIDOR:['10.8.0.1','IP del servidor dentro de la VPN'],
+    VPN_CLIENTE:['10.8.0.2','IP del cliente dentro de la VPN'],RED_VPN:['10.8.0.0/24','red de la VPN: lo que el cliente manda por el túnel'],
+    // claves: [cómo verla, qué es, dónde está (para las pruebas)]
+    CLAVE_PRIVADA_SERVIDOR:['cat private.key (servidor, como root)','clave privada del servidor',['srv','/etc/wireguard/private.key']],
+    CLAVE_PUBLICA_CLIENTE:['cat /home/alumno/cliente.pub (servidor)','clave pública del cliente',['srv','/home/alumno/cliente.pub']],
+    CLAVE_PUBLICA_SERVIDOR:['cat public.key (servidor, como root)','clave pública del servidor',['srv','/etc/wireguard/public.key']],
+    CLAVE_PRIVADA_CLIENTE:['cat private.key (cliente, como root)','clave privada del cliente',['pc','/etc/wireguard/private.key']]} },
 'e-wg-split':{ note:`El túnel del ejercicio anterior ya funciona: cliente <code>10.8.0.2</code> ⇄ servidor <code>10.8.0.1</code> (wg0 en los dos; en el servidor arranca con el sistema). Detrás del servidor, en su segunda tarjeta (<code>eth1</code>, <code>10.20.0.1</code>), está la red privada de la empresa <code>10.20.0.0/24</code> con un NAS web en <code>10.20.0.30</code>. La puerta de enlace de esa red es el router de la empresa (<code>10.20.0.254</code>), no el servidor. Sudo del cliente: <code>alumno</code>; en el servidor, sin contraseña.`,
   setup:S=>withWg(S),
   checks:[['Has comprobado por dónde sale cada destino (ip route get)',A=>A.ran(/\bip (-\w+ )*r\w* get\b/,'pc')],
@@ -1550,7 +1616,13 @@ const SPECS={
     "sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 0.0.0.0/0|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','ip route get 8.8.8.8','curl ifconfig.me',
     'ssh servidor',"sudo sed -i '7i PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE' /etc/wireguard/wg0.conf","sudo sed -i '8i PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE' /etc/wireguard/wg0.conf",
     'sudo systemctl restart wg-quick@wg0','sudo iptables -t nat -L POSTROUTING -n -v','exit','curl ifconfig.me',
-    "sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.8.0.0/24, 10.20.0.0/24|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','curl ifconfig.me','curl 10.20.0.30'], ans:['alumno'] },
+    "sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.8.0.0/24, 10.20.0.0/24|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','curl ifconfig.me','curl 10.20.0.30'], ans:['alumno'],
+  vars:{IP_NAS:['10.20.0.30','equipo de la red remota (el NAS)'],RED_VPN:['10.8.0.0/24','red de la VPN'],RED_REMOTA:['10.20.0.0/24','red de la empresa, detrás del servidor'],
+    LAN_SERVIDOR:['eth1','interfaz del servidor hacia la red de la empresa (ip -c a)'],WAN_SERVIDOR:['eth0','interfaz del servidor hacia Internet'],VPN_CLIENTE:['10.8.0.2','IP del cliente dentro de la VPN']},
+  tpl:[['Cliente: AllowedIPs split','AllowedIPs = 10.8.0.0/24, 10.20.0.0/24'],['Cliente: AllowedIPs completo','AllowedIPs = 0.0.0.0/0'],
+    ['Servidor: NAT a la red (eth1)','PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o eth1 -j MASQUERADE\nPostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o eth1 -j MASQUERADE'],
+    ['Servidor: NAT a Internet (eth0)','PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE\nPostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE'],
+    ['Servidor: ip_forward persistente','net.ipv4.ip_forward=1']] },
 'e-wg-docker':{ note:`Mismo servidor (<code>ssh servidor</code>, ${SRV_IP}, sudo sin contraseña), pero esta vez sin WireGuard instalado: montarás el servidor con Docker y la imagen <code>lscr.io/linuxserver/wireguard</code>. El cliente ya tiene <code>wireguard-tools</code>; sudo: <code>alumno</code>.`,
   setup:S=>{ withSrv(S); S.pkg('pc','wireguard'); S.pkg('pc','wireguard-tools'); S.mkdir('pc','/etc/wireguard'); S.M.pc.mode['/etc/wireguard']=0o700; },
   checks:[['Docker y el plugin compose instalados en el servidor',A=>A.pkg('srv','docker.io')&&A.pkg('srv','docker-compose-v2')],
@@ -1563,7 +1635,9 @@ const SPECS={
   sol:['ssh servidor','sudo apt install docker.io docker-compose-v2','mkdir ~/wireguard','cd ~/wireguard',{line:"cat > compose.yaml << 'EOF'",body:COMPOSE},
     'sudo docker compose up -d','sudo docker compose ps','sudo docker compose logs','ls config','sudo docker exec wireguard wg show','exit',
     'ssh servidor "cat wireguard/config/peer_cliente/peer_cliente.conf" | sudo tee /etc/wireguard/wg0.conf','sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo apt install openresolv','sudo wg-quick up wg0',
-    'ping -c 3 10.13.13.1','curl ifconfig.me','ssh servidor "sudo docker exec wireguard wg show"'], ans:['alumno'] },
+    'ping -c 3 10.13.13.1','curl ifconfig.me','ssh servidor "sudo docker exec wireguard wg show"'], ans:['alumno'],
+  tpl:[['compose.yaml',COMPOSE]],
+  vars:{IP_SERVIDOR:[SRV_IP,'IP pública (o DNS) del servidor'],NOMBRE_PEER:['cliente','nombre del cliente en PEERS']} },
 'e-wg-s2s':{ note:`Estás en un equipo de la <b>sede A</b> (<code>192.168.1.50</code>). Pasarelas: sede A, una Raspberry Pi (<code>ssh sede-a</code>, 192.168.1.250, interfaz eth0); sede B, una VM Ubuntu (<code>ssh sede-b</code>, 172.26.44.99, entra por DDNS). Las dos con usuario alumno y sudo sin contraseña. Los routers ya redirigen <code>sede-a.ddns.net:18820/udp → 192.168.1.250:51820</code> y <code>sede-b.ddns.net:18026/udp → 172.26.44.99:51820</code>. En la sede B hay una intranet en <code>172.26.44.20</code>. Sudo de tu equipo: <code>alumno</code>.`,
   setup:S=>withSites(S),
   checks:[['Claves de cada sede generadas y protegidas (host-a.key / host-b.key, 600)',A=>[['gwa','host-a'],['gwb','host-b']].every(([n,k])=>A.f(n,`/etc/wireguard/${k}.key`)&&!(A.mode(n,`/etc/wireguard/${k}.key`)&0o077))],
@@ -1583,10 +1657,16 @@ const SPECS={
     'ssh sede-a "sudo chmod 600 /etc/wireguard/wgA.conf && sudo systemctl enable --now wg-quick@wgA"','ssh sede-b "sudo chmod 600 /etc/wireguard/wgB.conf && sudo systemctl enable --now wg-quick@wgB"',
     'ssh sede-a "sudo wg show"','ssh sede-b "sudo wg show"','ssh sede-b "ip r get 192.168.1.50"','ssh sede-b "ping -c 3 192.168.1.50"',
     'curl 172.26.44.20','sudo ip route add 172.26.44.0/24 via 192.168.1.250','ip route get 172.26.44.20','curl 172.26.44.20','curl ifconfig.me',
-    'ssh sede-b "sudo reboot"','ssh sede-b "sudo wg show"','curl 172.26.44.20'], ans:['alumno'] }
+    'ssh sede-b "sudo reboot"','ssh sede-b "sudo wg show"','curl 172.26.44.20'], ans:['alumno'],
+  vars:{LAN_A:['eth0','interfaz LAN de la pasarela A'],LAN_B:['ens18','interfaz LAN de la pasarela B'],DNS_A:['sede-a.ddns.net','DNS dinámico de la sede A'],DNS_B:['sede-b.ddns.net','DNS dinámico de la sede B'],
+    PUERTO_A:['18820','puerto UDP externo del router de A'],PUERTO_B:['18026','puerto UDP externo del router de B'],RED_A:['192.168.1.0/24','LAN de la sede A'],RED_B:['172.26.44.0/24','LAN de la sede B'],
+    IP_PASARELA_A:['192.168.1.250','IP LAN de la pasarela A (la Raspberry)'],IP_EQUIPO_A:['192.168.1.50','tu equipo en la sede A'],IP_INTRANET_B:['172.26.44.20','servidor de la intranet de B'],
+    CLAVE_PUBLICA_SEDE_A:['ssh sede-a "sudo cat /etc/wireguard/host-a.pub"','clave pública de la sede A',['gwa','/etc/wireguard/host-a.pub']],
+    CLAVE_PUBLICA_SEDE_B:['ssh sede-b "sudo cat /etc/wireguard/host-b.pub"','clave pública de la sede B',['gwb','/etc/wireguard/host-b.pub']]},
+  tpl:[['wgA.conf (sede A)',tplSite('a','b','10.0.0.1/30')],['wgB.conf (sede B)',tplSite('b','a','10.0.0.2/30')]] }
 };
 
-if(typeof module!=='undefined') module.exports={Env,SPECS,tokenize,parse,inCidr};
+if(typeof module!=='undefined') module.exports={Env,SPECS,tokenize,parse,inCidr,splitScript,copyText};
 if(typeof document!=='undefined') initUI();
 
 /* ════════════════ interfaz ════════════════ */
@@ -1594,6 +1674,8 @@ function initUI(){
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const EX=$$('section.ex').filter(s=>SPECS[s.id]); if(!EX.length) return;
+EX.forEach(s=>{ const v=SPECS[s.id].vars, g=s.querySelector('details.guia > p'); if(!v||!g) return;
+  g.insertAdjacentHTML('afterend',`<table class="vars"><thead><tr><th>Marcador</th><th>Qué es</th><th>En este laboratorio</th></tr></thead><tbody>${Object.entries(v).map(([k,[val,d]])=>`<tr><td><code>&lt;${k}&gt;</code></td><td>${esc(d)}</td><td><code>${esc(val)}</code></td></tr>`).join('')}</tbody></table>`); });
 const LV={1:['básico','ok'],2:['medio','warn'],3:['avanzado','bad']};
 const envs={}; let cur=-1, env=null, here=null, hpos=0, busy=false, pend=null;
 document.body.insertAdjacentHTML('beforeend',`
@@ -1613,7 +1695,7 @@ document.body.insertAdjacentHTML('beforeend',`
   <div class="lab-tw">
    <div class="lab-note" id="labNote"></div>
    <div class="lab-term" id="labTerm"><div id="labOut" aria-live="polite"></div><label class="lab-in"><span id="labPs" class="ps"></span><input id="labIn" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Comando"></label></div>
-   <div class="lab-ed" id="labEd" hidden><div class="lab-ed-h"><b id="labEdT"></b><span>Ctrl+S guarda y sale · Esc cancela</span></div><textarea id="labEdTa" spellcheck="false" aria-label="Editor"></textarea><div class="lab-ed-b"><button class="btn small primary" id="labEdSave" type="button">Guardar y salir</button><button class="btn small" id="labEdCancel" type="button">Cancelar</button></div></div>
+   <div class="lab-ed" id="labEd" hidden><div class="lab-ed-h"><b id="labEdT"></b><span>^X salir (Y, Enter = guardar) · ^O guardar · Esc salir sin guardar</span></div><textarea id="labEdTa" spellcheck="false" aria-label="Editor"></textarea><div class="lab-ed-q" id="labEdQ" role="status" hidden></div><div class="lab-ed-b"><button class="btn small primary" id="labEdSave" type="button">Guardar y salir</button><button class="btn small" id="labEdCancel" type="button">Cancelar</button><span id="labEdTpl"></span></div></div>
   </div>
  </div>
 </div>`);
@@ -1635,27 +1717,53 @@ function flush(){ for(const o of env.takeOut()) env.html+=o.c?`<span class="${o.
   if(shown===env&&env.html.length>=shownLen) Out.insertAdjacentHTML('beforeend',env.html.slice(shownLen)); else Out.innerHTML=env.html;
   shown=env; shownLen=env.html.length; Term.scrollTop=Term.scrollHeight; }
 function setPs(){ $('#labPs').innerHTML=here?'<span class="ps">&gt;</span> ':busy?'':prompt(); }
-function open(i){ if(pend){ const p=pend; pend=null; In.type='text'; p.res(null); }
+function open(i){ if(pasteEd) closeEd(false); if(pend){ const p=pend; pend=null; In.type='text'; p.res(null); }
   cur=(i+EX.length)%EX.length; const s=EX[cur], id=s.id, spec=SPECS[id]||{};
   env=envs[id]||(envs[id]=fresh(id)); here=null; hpos=env.ih.length;
   const lv=LV[s.dataset.level]||LV[1];
   $('#labTitle').innerHTML=`<b>Ejercicio ${s.dataset.n}</b> · ${esc((s.dataset.title||'').replace(/^Ej \d+ · /,''))} <span class="pill ${lv[1]}">${lv[0]}</span>`;
-  const c=s.cloneNode(true); c.querySelectorAll('details.sol,.lab-open,.kicker,.copy').forEach(x=>x.remove()); c.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id'));
+  const c=s.cloneNode(true); c.querySelectorAll('details.sol,.lab-open,.kicker').forEach(x=>x.remove()); c.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id'));
   const st=document.createElement('div'); st.className='ex lab-st'; st.append(...c.childNodes);
   const res=document.createElement('div'); res.id='labRes'; res.innerHTML=env.res;
   $('#labEx').replaceChildren(st,res); $('#labEx').scrollTop=0;
   $('#labNote').innerHTML=spec.note?'<b>Punto de partida.</b> '+spec.note:'';
   flush(); setPs();
   setInert(true); document.body.classList.add('lab-on'); $('#lab').hidden=false; history.replaceState(null,'','#lab-'+id);
-  if(env.E.edit) showEd(); else In.focus(); }
+  if(env.E.edit) showEd(); else In.focus(); pump(); }
 // mientras el laboratorio está abierto, la página de debajo no recibe foco (Tab no se escapa)
 function setInert(on){ for(const el of document.body.children) if(el.id!=='lab') el.inert=on; }
 function close(){ if(cur<0) return; setInert(false); $('#lab').hidden=true; document.body.classList.remove('lab-on'); const s=EX[cur]; history.replaceState(null,'','#'+s.id); s.scrollIntoView({block:'start'});
   const b=s.querySelector('.lab-open'); if(b) b.focus({preventScroll:true}); }
 async function exec(line,body){ const e=env; busy=true; setPs(); try{ await e.run(line,body); } finally{ busy=false; }
-  if(e!==env) return; flush(); setPs(); if(env.E.edit) showEd(); else In.focus(); }
-function showEd(){ const ed=env.E.edit; $('#labEdT').textContent=ed.title; $('#labEdTa').value=ed.text; $('#labEd').hidden=false; In.disabled=true; $('#labEdTa').focus(); $('#labEdTa').setSelectionRange(0,0); $('#labEdTa').scrollTop=0; }
-function closeEd(save){ const v=$('#labEdTa').value; $('#labEd').hidden=true; In.disabled=false; if(save) env.saveEdit(v); else env.cancelEdit(); flush(); setPs(); In.focus(); }
+  if(e!==env) return; flush(); setPs(); if(env.E.edit) showEd(); else In.focus(); pump(); }
+// órdenes pegadas de varias líneas: se ejecutan de una en una; se paran en contraseñas y en el editor, y Ctrl+C vacía la cola
+function pump(){ const e=env; if(busy||pend||here||e.E.edit||!(e.q&&e.q.length)) return; const c=e.q.shift();
+  e.html+=prompt()+esc(c.line)+'\n'+(c.tag?c.body.split('\n').slice(0,-1).concat(c.tag).map(l=>`<span class="ps">&gt;</span> ${esc(l)}\n`).join(''):'');
+  e.ih.push(c.line); hpos=e.ih.length; exec(c.line,c.body); }
+In.addEventListener('paste',e=>{ const t=(e.clipboardData||window.clipboardData).getData('text'); if(pend||here||!/\n/.test(t.trim())) return;
+  e.preventDefault(); if(/<[A-Z][A-Z0-9_]*>/.test(t)){ showPaste(In.value+t); In.value=''; return; } env.q=(env.q||[]).concat(splitScript(In.value+t)); In.value=''; pump(); });
+function showEd(){ const ed=env.E.edit; $('#labEdT').textContent=ed.title; $('#labEdTa').value=ed.text; $('#labEd').hidden=false; In.disabled=true; $('#labEdTa').focus(); $('#labEdTa').setSelectionRange(0,0); $('#labEdTa').scrollTop=0;
+  const tp=(SPECS[EX[cur].id]||{}).tpl||[];
+  // un fichero nuevo se abre vacío: sin esta pista parece que el editor no funciona
+  nanoQ(null);
+  $('#labEdTa').placeholder=ed.ro?'':`Fichero ${ed.text?'':'nuevo y vacío'}: escribe o pega aquí la plantilla${tp.length?' (o pulsa un botón de «Insertar plantilla», abajo)':''} y cambia los <MARCADORES>.\nPara salir guardando, como en nano: Ctrl+X, Y y Enter. Ctrl+O guarda sin salir; Esc sale sin guardar.`;
+  $('#labEdTpl').innerHTML=tp.length?'<span class="mut">Insertar plantilla:</span> '+tp.map((t,i)=>`<button class="btn small" type="button" data-i="${i}">${esc(t[0])}</button>`).join(''):''; }
+// la plantilla se inserta donde está el cursor; los textos en MAYÚSCULAS se sustituyen por las claves
+$('#labEdTpl').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; const ta=$('#labEdTa'), t=SPECS[EX[cur].id].tpl[+b.dataset.i][1]; ta.setRangeText(t.endsWith('\n')?t:t+'\n',ta.selectionStart,ta.selectionEnd,'end'); ta.focus(); });
+let pasteEd=false;
+function showPaste(t){ pasteEd=true; const ta=$('#labEdTa'), v=(SPECS[EX[cur].id]||{}).vars||{};
+  $('#labEdT').textContent='Adapta los <MARCADORES> y pulsa Ejecutar (Ctrl+S) · Esc cancela'; ta.value=t; ta.placeholder=''; $('#labEd').hidden=false; In.disabled=true; $('#labEdSave').textContent='Ejecutar';
+  $('#labEdTpl').innerHTML=Object.keys(v).length?'<span class="mut">En este laboratorio: '+Object.entries(v).map(([k,x])=>`<code>&lt;${k}&gt;</code> = <code>${esc(x[0])}</code>`).join(' · ')+'</span>':'';
+  const i=t.search(/<[A-Z]/); ta.focus(); ta.setSelectionRange(i,t.indexOf('>',i)+1); }
+// preguntas de nano en la barra inferior: 'save' (¿guardar?), 'exit' / 'stay' (nombre del fichero, y luego salir o seguir)
+let edQ=null;
+function nanoQ(q,msg){ edQ=q; const b=$('#labEdQ'), p=env.E.edit?env.E.edit.L.p:''; b.hidden=!q&&!msg;
+  b.innerHTML=q==='save'?'<b>Save modified buffer?</b> (¿guardar los cambios?) &nbsp; <kbd>Y</kbd> sí · <kbd>N</kbd> no · <kbd>Ctrl+C</kbd> cancelar'
+    :q?`<b>File Name to Write:</b> ${esc(p)} &nbsp; <kbd>Enter</kbd> escribir · <kbd>Ctrl+C</kbd> cancelar`:esc(msg||''); }
+function closeEd(save){ const v=$('#labEdTa').value; nanoQ(null);
+  if(pasteEd){ pasteEd=false; $('#labEd').hidden=true; In.disabled=false; $('#labEdSave').textContent='Guardar y salir'; if(save) env.q=(env.q||[]).concat(splitScript(v)); In.focus(); pump(); return; }
+  const changed=!env.E.edit||v!==env.E.edit.text;
+  $('#labEd').hidden=true; In.disabled=false; if(save) env.saveEdit(v); else env.cancelEdit(changed); flush(); setPs(); In.focus(); pump(); }
 In.addEventListener('keydown',e=>{
   if(pend&&(e.key==='Enter'||(e.key==='c'&&e.ctrlKey))){ e.preventDefault(); const v=e.key==='Enter'?In.value:null; In.value=''; In.type='text'; const p=pend; pend=null; if(p.env===env){ env.html+=(p.hidden||v==null?'':esc(v))+(v==null?'':'\n'); flush(); } p.res(v); return; }
   if(pend) return;
@@ -1665,13 +1773,25 @@ In.addEventListener('keydown',e=>{
     env.ih.push(v); hpos=env.ih.length;
     const m=v.match(/<<-?\s*['"]?(\w+)['"]?/); if(m){ here={tag:m[1],line:v,lines:[]}; flush(); setPs(); return; }
     exec(v); return; }
+  if(e.key==='Tab'&&!e.shiftKey){ e.preventDefault(); if(here||busy) return; const r=env.complete(In.value);
+    if(r.opts.length){ env.html+=prompt()+esc(In.value)+'\n'+esc(r.opts.join('  '))+'\n'; flush(); } In.value=r.line; return; }
   if(e.key==='ArrowUp'||e.key==='ArrowDown'){ e.preventDefault(); hpos=Math.max(0,Math.min(env.ih.length,hpos+(e.key==='ArrowUp'?-1:1))); In.value=env.ih[hpos]||''; return; }
   if(e.key==='l'&&e.ctrlKey){ e.preventDefault(); env.html=''; flush(); return; }
-  if(e.key==='c'&&e.ctrlKey&&In.selectionStart===In.selectionEnd){ e.preventDefault(); env.html+=(here?'> ':prompt())+esc(In.value)+'^C\n'; In.value=''; here=null; flush(); setPs(); return; }
+  if(e.key==='c'&&e.ctrlKey&&In.selectionStart===In.selectionEnd){ e.preventDefault(); env.html+=(here?'> ':prompt())+esc(In.value)+'^C\n'; In.value=''; here=null; env.q=[]; flush(); setPs(); return; }
   if(e.key==='Escape'&&!In.value) close(); });
 Term.addEventListener('click',()=>{ if(!getSelection().toString()) In.focus(); });
-$('#labEdTa').addEventListener('keydown',e=>{ if(e.key==='s'&&(e.ctrlKey||e.metaKey)){ e.preventDefault(); closeEd(true); } else if(e.key==='Escape'){ e.preventDefault(); closeEd(false); }
+$('#labEdTa').addEventListener('keydown',e=>{ const k=e.key.toLowerCase(), ctl=e.ctrlKey||e.metaKey, ta=e.target; if(!pasteEd&&!env.E.edit) return;
+  if(edQ){ e.preventDefault(); // mientras nano pregunta, las teclas responden a la pregunta y no escriben en el fichero
+    if((ctl&&k==='c')||k==='escape') nanoQ(null);
+    else if(edQ==='save'){ if(k==='y'||k==='s') nanoQ('exit'); else if(k==='n') closeEd(false); }
+    else if(k==='enter'){ if(edQ==='exit') closeEd(true); else { env.saveEdit(ta.value,true); flush(); nanoQ(null,`[ Wrote ${ta.value.split('\n').length} lines ]`); } }
+    return; }
+  if(ctl&&k==='x'){ e.preventDefault(); if(pasteEd||!env.E.edit||ta.value===env.E.edit.text) closeEd(false); else nanoQ('save'); }
+  else if(ctl&&k==='o'){ e.preventDefault(); if(!pasteEd) nanoQ('stay'); }
+  else if(e.key==='s'&&ctl){ e.preventDefault(); closeEd(true); } else if(e.key==='Escape'){ e.preventDefault(); closeEd(false); }
   else if(e.key==='Tab'){ e.preventDefault(); const t=e.target, p=t.selectionStart; t.value=t.value.slice(0,p)+'    '+t.value.slice(t.selectionEnd); t.selectionStart=t.selectionEnd=p+4; } });
+$('#labEx').addEventListener('click',async e=>{ const b=e.target.closest('.copy'); if(!b) return; const c=b.parentElement.querySelector('code'), t=copyText(c.dataset.raw||c.textContent);
+  try{ await navigator.clipboard.writeText(t); b.textContent='Copiado ✓'; }catch(x){ b.textContent='Selecciona y copia'; } setTimeout(()=>b.textContent='Copiar',1600); });
 $('#labEdSave').addEventListener('click',()=>closeEd(true)); $('#labEdCancel').addEventListener('click',()=>closeEd(false));
 $('#labPrev').addEventListener('click',()=>open(cur-1)); $('#labNext').addEventListener('click',()=>open(cur+1)); $('#labClose').addEventListener('click',close);
 const rb=$('#labReset'), rbHtml=rb.innerHTML; let rbArm=0; // confirm() está bloqueado en la web publicada: se confirma pulsando dos veces

@@ -139,6 +139,11 @@ pre.txt .cf{color:var(--bad)}
 pre.txt .c{color:var(--muted)}
 .codewrap{position:relative}
 .codewrap .copy{position:absolute;top:8px;right:8px;z-index:2;background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.2)}
+.guia pre.sh .ln{position:relative;padding-left:1.9em}
+.cp1{position:absolute;left:0;top:0;border:0;background:none;color:rgba(255,255,255,.5);font:inherit;padding:0 .35em;cursor:pointer;user-select:none}
+.cp1:hover,.cp1:focus-visible{color:#fff}
+table.vars{font-size:.85rem;margin:.4em 0 .8em}
+.codewrap:has(pre.txt) .copy{background:var(--surface);color:var(--ink);border-color:var(--line)}
 .legend-code{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:.88rem;color:var(--muted);margin:.3em 0}
 .legend-code span{display:inline-flex;align-items:center;gap:6px}
 .legend-code i{display:inline-block;width:14px;height:14px;border-radius:3px}
@@ -235,7 +240,10 @@ html:has(body.lab-on){font-size:120%}
 .lab-ed[hidden]{display:none}
 .lab-ed textarea{flex:1;font:400 .9rem/1.5 var(--f-mono);background:var(--code-bg);color:var(--code-ink);border-radius:8px;border:0;padding:10px;resize:none}
 .lab-ed-h{display:flex;justify-content:space-between;gap:8px;font-size:.85rem;color:var(--muted);flex-wrap:wrap}
-.lab-ed-b{display:flex;gap:8px}
+.lab-ed-b{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.lab-ed-q{font:400 .85rem/1.5 var(--f-mono);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.lab-ed-q[hidden]{display:none}
+#labEdTpl{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .lab-res{margin-top:18px;border:2px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--surface)}
 .lab-res:empty{display:none}
 .lab-res.all{border-color:var(--ok)}
@@ -2056,6 +2064,66 @@ ip route get 10.20.0.30           # ¿va por wg0?</code></pre></div>
       <div class="callout warn"><b>¿Por qué <code>/32</code> en el servidor y <code>/24</code> en el cliente?</b> En el servidor, <code>AllowedIPs</code> dice <b>quién es</b> el cliente: su IP. En el cliente, dice <b>a dónde va</b> por la VPN: toda la red <code>10.8.0.0/24</code>.</div>
     </div>
   </div>
+  <details class="guia"><summary>📋 Plantilla de comandos: copia, adapta y pega</summary>
+    <p>Copia <b>comando a comando</b> con <b>⧉</b> (un <code>&lt;&lt; EOF</code> se copia entero, hasta su <code>EOF</code>) o el bloque con <b>Copiar</b>, pégalo en la terminal y cambia cada <code>&lt;MARCADOR&gt;</code> por el valor de tu red; la tabla dice qué es cada uno y qué vale en este laboratorio. Los ficheros <code>.conf</code> se crean <b>como root dentro de <code>/etc/wireguard</code></b> (<code>sudo -i</code> y <code>cd /etc/wireguard</code>; <code>sudo cd</code> no existe): <code>nano</code>, pegas la plantilla, cambias los <code>&lt;…&gt;</code> y sales guardando con <b>Ctrl+X</b>, <b>Y</b> y <b>Enter</b>. Los comentarios <code>#</code> explican el paso y no se ejecutan.</p>
+    <p><b>1 · Cliente: instalar WireGuard, generar claves y enviar la pública al servidor</b></p>
+    <div class="codewrap"><pre class="sh"><code># Estás en el CLIENTE. sudo te pedirá la contraseña una vez.
+sudo apt install wireguard
+# Par de claves: privada → private.key; pública → public.key. Hazlo UNA vez: repetirlo cambia las claves.
+wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key
+sudo chmod 600 /etc/wireguard/private.key
+sudo cat /etc/wireguard/public.key | ssh servidor "cat &gt; cliente.pub"   # ← servidor = tu atajo de ~/.ssh/config o usuario@IP</code></pre></div>
+    <p><b>2 · Servidor: como root en /etc/wireguard, claves y wg0.conf con nano</b></p>
+    <div class="codewrap"><pre class="sh"><code>ssh servidor
+sudo -i                             # shell de root: el prompt acaba en #
+apt install wireguard
+cd /etc/wireguard
+wg genkey | tee private.key | wg pubkey &gt; public.key
+chmod 600 private.key
+cat private.key                     # → &lt;CLAVE_PRIVADA_SERVIDOR&gt;
+cat /home/alumno/cliente.pub        # → &lt;CLAVE_PUBLICA_CLIENTE&gt;
+cat public.key                      # → &lt;CLAVE_PUBLICA_SERVIDOR&gt;: guárdala para el cliente
+nano wg0.conf                       # pega la plantilla de abajo y cambia los &lt;…&gt;; sal con Ctrl+X, Y, Enter
+chmod 600 wg0.conf
+systemctl enable --now wg-quick@wg0
+wg show                             # aún sin handshake: el cliente no ha hablado
+ip a show wg0
+exit                                # sales de root
+exit                                # vuelves al cliente</code></pre></div>
+    <p><b>Plantilla de /etc/wireguard/wg0.conf del servidor (para nano)</b></p>
+    <div class="codewrap"><pre class="txt"><code>[Interface]
+Address = &lt;VPN_SERVIDOR&gt;/24
+ListenPort = &lt;PUERTO&gt;
+PrivateKey = &lt;CLAVE_PRIVADA_SERVIDOR&gt;
+
+[Peer]
+PublicKey = &lt;CLAVE_PUBLICA_CLIENTE&gt;
+AllowedIPs = &lt;VPN_CLIENTE&gt;/32</code></pre></div>
+    <p><b>3 · Cliente: como root, wg0.conf con nano y levantar el túnel</b></p>
+    <div class="codewrap"><pre class="sh"><code>sudo -i
+cd /etc/wireguard
+cat private.key                     # → &lt;CLAVE_PRIVADA_CLIENTE&gt;
+nano wg0.conf                       # pega la plantilla de abajo y cambia los &lt;…&gt;; sal con Ctrl+X, Y, Enter
+chmod 600 wg0.conf
+wg-quick up wg0
+exit                                # sales de root</code></pre></div>
+    <p><b>Plantilla de /etc/wireguard/wg0.conf del cliente (para nano)</b></p>
+    <div class="codewrap"><pre class="txt"><code>[Interface]
+Address = &lt;VPN_CLIENTE&gt;/24
+PrivateKey = &lt;CLAVE_PRIVADA_CLIENTE&gt;
+
+[Peer]
+PublicKey = &lt;CLAVE_PUBLICA_SERVIDOR&gt;
+Endpoint = &lt;IP_SERVIDOR&gt;:&lt;PUERTO&gt;
+AllowedIPs = &lt;RED_VPN&gt;
+PersistentKeepalive = 25</code></pre></div>
+    <p><b>4 · Comprobar en los dos lados</b></p>
+    <div class="codewrap"><pre class="sh"><code>sudo wg show                        # busca "latest handshake"
+ip a show wg0
+ping -c 3 &lt;VPN_SERVIDOR&gt;
+ssh servidor "ping -c 3 &lt;VPN_CLIENTE&gt;"
+ssh servidor "sudo wg show"</code></pre></div>
+  </details>
   <details class="sol"><summary>Solución</summary>
 <div class="codewrap"><pre class="sh"><code># ── Cliente: instalar, generar claves y pasar su pública al servidor ──
 sudo apt install wireguard
@@ -2130,6 +2198,50 @@ ssh servidor "sudo wg show"
       <div class="callout warn"><b>Cambia el <code>.conf</code> con el túnel bajado</b>, o haz <code>down</code> y <code>up</code> después: <code>wg-quick</code> solo lee el fichero al levantar.</div>
     </div>
   </div>
+  <details class="guia"><summary>📋 Plantilla de comandos: copia, adapta y pega</summary>
+    <p>Copia <b>comando a comando</b> con <b>⧉</b> (un <code>&lt;&lt; EOF</code> se copia entero, hasta su <code>EOF</code>) o el bloque con <b>Copiar</b>, pégalo en la terminal y cambia cada <code>&lt;MARCADOR&gt;</code> por el valor de tu red; la tabla dice qué es cada uno y qué vale en este laboratorio. Los ficheros <code>.conf</code> se crean <b>como root dentro de <code>/etc/wireguard</code></b> (<code>sudo -i</code> y <code>cd /etc/wireguard</code>; <code>sudo cd</code> no existe): <code>nano</code>, pegas la plantilla, cambias los <code>&lt;…&gt;</code> y sales guardando con <b>Ctrl+X</b>, <b>Y</b> y <b>Enter</b>. Los comentarios <code>#</code> explican el paso y no se ejecutan.</p>
+    <p><b>1 · Cliente: comprobar que hoy el NAS no es accesible</b></p>
+    <div class="codewrap"><pre class="sh"><code>ip route get &lt;IP_NAS&gt;               # sale por eth0, no por wg0
+curl &lt;IP_NAS&gt;                       # timeout</code></pre></div>
+    <p><b>2 · Cliente: split tunnel (añadir la red remota a AllowedIPs)</b></p>
+    <div class="codewrap"><pre class="sh"><code># también puedes editarlo con: sudo nano /etc/wireguard/wg0.conf
+sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = &lt;RED_VPN&gt;, &lt;RED_REMOTA&gt;|' /etc/wireguard/wg0.conf
+sudo wg-quick down wg0
+sudo wg-quick up wg0
+ip route get &lt;IP_NAS&gt;               # ahora: dev wg0
+curl &lt;IP_NAS&gt;                       # timeout: el servidor aún no reenvía</code></pre></div>
+    <p><b>3 · Servidor: reenvío persistente y NAT hacia la red de la empresa</b></p>
+    <div class="codewrap"><pre class="sh"><code>ssh servidor
+echo 'net.ipv4.ip_forward=1' | sudo tee /etc/sysctl.d/99-wireguard.conf
+sudo sysctl -p /etc/sysctl.d/99-wireguard.conf
+# 5i / 6i = insertar antes de la línea 5 / 6: quedan dentro de [Interface] (compruébalo con sudo cat)
+sudo sed -i '5i PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o &lt;LAN_SERVIDOR&gt; -j MASQUERADE' /etc/wireguard/wg0.conf
+sudo sed -i '6i PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o &lt;LAN_SERVIDOR&gt; -j MASQUERADE' /etc/wireguard/wg0.conf
+sudo cat /etc/wireguard/wg0.conf
+sudo systemctl restart wg-quick@wg0
+exit
+curl &lt;IP_NAS&gt;                       # responde el NAS
+curl ifconfig.me                    # sigue la IP del aula: split tunnel</code></pre></div>
+    <p><b>4 · Túnel completo: todo por la VPN y NAT a Internet en el servidor</b></p>
+    <div class="codewrap"><pre class="sh"><code>sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 0.0.0.0/0|' /etc/wireguard/wg0.conf
+sudo wg-quick down wg0
+sudo wg-quick up wg0
+ip route get 8.8.8.8                # dev wg0 table 51820
+ssh servidor
+sudo sed -i '7i PostUp = iptables -t nat -A POSTROUTING -s &lt;RED_VPN&gt; -o &lt;WAN_SERVIDOR&gt; -j MASQUERADE' /etc/wireguard/wg0.conf
+sudo sed -i '8i PostDown = iptables -t nat -D POSTROUTING -s &lt;RED_VPN&gt; -o &lt;WAN_SERVIDOR&gt; -j MASQUERADE' /etc/wireguard/wg0.conf
+sudo systemctl restart wg-quick@wg0
+sudo iptables -t nat -L POSTROUTING -n -v
+exit
+curl ifconfig.me                    # ahora: la IP del servidor</code></pre></div>
+    <p><b>5 · Cliente: volver a split tunnel</b></p>
+    <div class="codewrap"><pre class="sh"><code>sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = &lt;RED_VPN&gt;, &lt;RED_REMOTA&gt;|' /etc/wireguard/wg0.conf
+sudo wg-quick down wg0
+sudo wg-quick up wg0
+curl ifconfig.me                    # IP del aula
+curl &lt;IP_NAS&gt;                       # el NAS sigue accesible
+# el servidor mantiene AllowedIPs = &lt;VPN_CLIENTE&gt;/32: no cambia con split ni con completo</code></pre></div>
+  </details>
   <details class="sol"><summary>Solución</summary>
 <div class="codewrap"><pre class="sh"><code>ip route get 10.20.0.30
 │ 10.20.0.30 via 192.168.8.1 dev eth0 src 192.168.8.230   # por el aula: no llega
@@ -2228,7 +2340,7 @@ cat config/peer_cliente/peer_cliente.conf   # llévalo al cliente</code></pre></
       <div class="cmds"><span>Comandos</span><code>sudo apt install</code><code>nano compose.yaml</code><code>docker compose up -d</code><code>docker compose logs</code><code>docker exec</code><code>wg-quick up</code></div>
     </div>
     <div class="stack">
-      <pre class="txt"><code>services:
+      <div class="codewrap"><pre class="txt"><code>services:
   wireguard:
     image: lscr.io/linuxserver/wireguard:latest
     container_name: wireguard
@@ -2252,10 +2364,59 @@ cat config/peer_cliente/peer_cliente.conf   # llévalo al cliente</code></pre></
       - 51820:51820/udp
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
-    restart: unless-stopped</code></pre>
+    restart: unless-stopped</code></pre></div>
       <div class="callout warn"><b>YAML:</b> sangría con <b>espacios</b>, nunca tabuladores.</div>
     </div>
   </div>
+  <details class="guia"><summary>📋 Plantilla de comandos: copia, adapta y pega</summary>
+    <p>Copia <b>comando a comando</b> con <b>⧉</b> (un <code>&lt;&lt; EOF</code> se copia entero, hasta su <code>EOF</code>) o el bloque con <b>Copiar</b>, pégalo en la terminal y cambia cada <code>&lt;MARCADOR&gt;</code> por el valor de tu red; la tabla dice qué es cada uno y qué vale en este laboratorio. Los ficheros <code>.conf</code> se crean <b>como root dentro de <code>/etc/wireguard</code></b> (<code>sudo -i</code> y <code>cd /etc/wireguard</code>; <code>sudo cd</code> no existe): <code>nano</code>, pegas la plantilla, cambias los <code>&lt;…&gt;</code> y sales guardando con <b>Ctrl+X</b>, <b>Y</b> y <b>Enter</b>. Los comentarios <code>#</code> explican el paso y no se ejecutan.</p>
+    <p><b>1 · Servidor: Docker, compose.yaml y arranque</b></p>
+    <div class="codewrap"><pre class="sh"><code>ssh servidor
+sudo apt install docker.io docker-compose-v2
+mkdir ~/wireguard
+cd ~/wireguard
+cat &gt; compose.yaml &lt;&lt; 'EOF'
+services:
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: wireguard
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Europe/Madrid
+      - SERVERURL=&lt;IP_SERVIDOR&gt;
+      - SERVERPORT=51820
+      - PEERS=&lt;NOMBRE_PEER&gt;         # ← varios: separados por comas
+      - PEERDNS=auto
+      - INTERNAL_SUBNET=10.13.13.0
+      - ALLOWEDIPS=0.0.0.0/0        # ← 0.0.0.0/0 = túnel completo
+    volumes:
+      - ./config:/config
+      - /lib/modules:/lib/modules
+    ports:
+      - 51820:51820/udp             # ← /udp: sin él Docker publica TCP
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    restart: unless-stopped
+EOF
+sudo docker compose up -d
+sudo docker compose ps
+sudo docker compose logs
+ls config                           # peer_&lt;NOMBRE_PEER&gt;/peer_&lt;NOMBRE_PEER&gt;.conf
+sudo docker exec wireguard wg show
+exit</code></pre></div>
+    <p><b>2 · Cliente: traer la configuración generada y conectar</b></p>
+    <div class="codewrap"><pre class="sh"><code>ssh servidor "cat wireguard/config/peer_&lt;NOMBRE_PEER&gt;/peer_&lt;NOMBRE_PEER&gt;.conf" | sudo tee /etc/wireguard/wg0.conf
+sudo chmod 600 /etc/wireguard/wg0.conf
+sudo apt install openresolv         # el .conf trae DNS =: wg-quick necesita resolvconf
+sudo wg-quick up wg0
+ping -c 3 10.13.13.1                # el servidor dentro del contenedor
+curl ifconfig.me                    # la IP del servidor
+ssh servidor "sudo docker exec wireguard wg show"</code></pre></div>
+  </details>
   <details class="sol"><summary>Solución</summary>
 <div class="codewrap"><pre class="sh"><code>ssh servidor
 sudo apt install docker.io docker-compose-v2
@@ -2359,6 +2520,84 @@ PersistentKeepalive = 25</code></pre>
       <div class="callout"><b>Sin la ruta en tu equipo</b>, los paquetes a 172.26.44.0/24 se van al router de la sede (tu puerta de enlace), que no sabe nada del túnel.</div>
     </div>
   </div>
+  <details class="guia"><summary>📋 Plantilla de comandos: copia, adapta y pega</summary>
+    <p>Copia <b>comando a comando</b> con <b>⧉</b> (un <code>&lt;&lt; EOF</code> se copia entero, hasta su <code>EOF</code>) o el bloque con <b>Copiar</b>, pégalo en la terminal y cambia cada <code>&lt;MARCADOR&gt;</code> por el valor de tu red; la tabla dice qué es cada uno y qué vale en este laboratorio. Los ficheros <code>.conf</code> se crean <b>como root dentro de <code>/etc/wireguard</code></b> (<code>sudo -i</code> y <code>cd /etc/wireguard</code>; <code>sudo cd</code> no existe): <code>nano</code>, pegas la plantilla, cambias los <code>&lt;…&gt;</code> y sales guardando con <b>Ctrl+X</b>, <b>Y</b> y <b>Enter</b>. Los comentarios <code>#</code> explican el paso y no se ejecutan.</p>
+    <p><b>1 · Desde tu equipo: interfaces, instalación y claves de las dos pasarelas</b></p>
+    <div class="codewrap"><pre class="sh"><code>ssh sede-a "ip -c a"                # ← apunta la interfaz LAN: será &lt;LAN_A&gt;
+ssh sede-b "ip -c a"                # ← y aquí &lt;LAN_B&gt; (en una VM no suele ser eth0)
+ssh sede-a "sudo apt install -y wireguard"
+ssh sede-b "sudo apt install -y wireguard"
+ssh sede-a "wg genkey | sudo tee /etc/wireguard/host-a.key | wg pubkey | sudo tee /etc/wireguard/host-a.pub"
+ssh sede-b "wg genkey | sudo tee /etc/wireguard/host-b.key | wg pubkey | sudo tee /etc/wireguard/host-b.pub"
+ssh sede-a "sudo chmod 600 /etc/wireguard/host-a.key"
+ssh sede-b "sudo chmod 600 /etc/wireguard/host-b.key"
+ssh sede-a "sudo cat /etc/wireguard/host-a.pub"   # → &lt;CLAVE_PUBLICA_SEDE_A&gt;
+ssh sede-b "sudo cat /etc/wireguard/host-b.pub"   # → &lt;CLAVE_PUBLICA_SEDE_B&gt;</code></pre></div>
+    <p><b>2 · Sede A: como root en /etc/wireguard, wgA.conf con nano</b></p>
+    <div class="codewrap"><pre class="sh"><code>ssh sede-a
+sudo -i
+cd /etc/wireguard
+nano wgA.conf                       # pega la plantilla de abajo y cambia los &lt;…&gt;; sal con Ctrl+X, Y, Enter
+chmod 600 wgA.conf
+systemctl enable --now wg-quick@wgA
+wg show
+exit                                # sales de root
+exit                                # vuelves a tu equipo</code></pre></div>
+    <p><b>Plantilla de /etc/wireguard/wgA.conf (para nano)</b></p>
+    <div class="codewrap"><pre class="txt"><code>[Interface]
+Address = 10.0.0.1/30
+ListenPort = 51820
+PostUp = wg set %i private-key /etc/wireguard/host-a.key
+PreUp = sysctl -w net.ipv4.ip_forward=1
+PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o &lt;LAN_A&gt; -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o &lt;LAN_A&gt; -j MASQUERADE
+
+[Peer]
+# sede B
+PublicKey = &lt;CLAVE_PUBLICA_SEDE_B&gt;
+Endpoint = &lt;DNS_B&gt;:&lt;PUERTO_B&gt;
+AllowedIPs = &lt;RED_B&gt;, 10.0.0.0/30
+PersistentKeepalive = 25</code></pre></div>
+    <p><b>3 · Sede B: como root en /etc/wireguard, wgB.conf con nano</b></p>
+    <div class="codewrap"><pre class="sh"><code>ssh sede-b
+sudo -i
+cd /etc/wireguard
+nano wgB.conf                       # pega la plantilla de abajo y cambia los &lt;…&gt;; sal con Ctrl+X, Y, Enter
+chmod 600 wgB.conf
+systemctl enable --now wg-quick@wgB
+wg show
+exit                                # sales de root
+exit                                # vuelves a tu equipo</code></pre></div>
+    <p><b>Plantilla de /etc/wireguard/wgB.conf (para nano)</b></p>
+    <div class="codewrap"><pre class="txt"><code>[Interface]
+Address = 10.0.0.2/30
+ListenPort = 51820
+PostUp = wg set %i private-key /etc/wireguard/host-b.key
+PreUp = sysctl -w net.ipv4.ip_forward=1
+PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o &lt;LAN_B&gt; -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o &lt;LAN_B&gt; -j MASQUERADE
+
+[Peer]
+# sede A
+PublicKey = &lt;CLAVE_PUBLICA_SEDE_A&gt;
+Endpoint = &lt;DNS_A&gt;:&lt;PUERTO_A&gt;
+AllowedIPs = &lt;RED_A&gt;, 10.0.0.0/30
+PersistentKeepalive = 25</code></pre></div>
+    <p><b>4 · Comprobar el túnel entre sedes</b></p>
+    <div class="codewrap"><pre class="sh"><code>ssh sede-a "sudo wg show"           # latest handshake
+ssh sede-b "sudo wg show"
+ssh sede-b "ip r get &lt;IP_EQUIPO_A&gt;" # dev wgB
+ssh sede-b "ping -c 3 &lt;IP_EQUIPO_A&gt;"</code></pre></div>
+    <p><b>5 · Tu equipo: ruta hacia la sede B y prueba de reinicio</b></p>
+    <div class="codewrap"><pre class="sh"><code>curl &lt;IP_INTRANET_B&gt;                # timeout: tu equipo no conoce la ruta
+sudo ip route add &lt;RED_B&gt; via &lt;IP_PASARELA_A&gt;
+ip route get &lt;IP_INTRANET_B&gt;
+curl &lt;IP_INTRANET_B&gt;                # intranet de la sede B
+curl ifconfig.me                    # Internet sigue saliendo por tu sede
+ssh sede-b "sudo reboot"
+ssh sede-b "sudo wg show"           # el túnel vuelve solo
+curl &lt;IP_INTRANET_B&gt;</code></pre></div>
+  </details>
   <details class="sol"><summary>Solución</summary>
 <div class="codewrap"><pre class="sh"><code>ssh sede-a "ip -c a"               # eth0 192.168.1.250
 ssh sede-b "ip -c a"               # ens18 172.26.44.99  (¡no es eth0!)
@@ -2613,6 +2852,14 @@ $$('pre.sh code').forEach(c=>{
     return `<span class="ln">${(cmd+(com?`<span class="c">${esc(com)}</span>`:''))||' '}</span>`;
   }).join('');
 });
+// plantillas de comandos: ⧉ copia una sola orden (un here-doc entero, hasta su EOF), sin comentarios del final
+$$('details.guia pre.sh code').forEach(c=>{ const L=c.dataset.raw.split('\n');
+  for(let i=0;i<L.length;i++){ const l=L[i].trim(); if(!l||l.startsWith('#')) continue;
+    const m=l.match(/<<-?\s*['"]?(\w+)['"]?/); let j=i; if(m){ j=i+1; while(j<L.length-1&&L[j].trim()!==m[1]) j++; }
+    const b=document.createElement('button'); b.type='button'; b.className='cp1'; b.title='Copiar este comando'; b.setAttribute('aria-label','Copiar este comando'); b.textContent='⧉';
+    b.dataset.copy=L.slice(i,j+1).map(x=>x.replace(/\s{2,}#\s.*$/,'')).join('\n'); c.children[i].prepend(b); i=j; } });
+document.addEventListener('click',async e=>{ const b=e.target.closest('.cp1'); if(!b) return;
+  try{ await navigator.clipboard.writeText(b.dataset.copy); b.textContent='✓'; }catch(x){ b.textContent='✗'; } setTimeout(()=>b.textContent='⧉',1200); });
 $$('pre.txt code').forEach(c=>{ c.innerHTML=c.textContent.replace(/^\n/,'').split('\n').map(l=>/^\s*#/.test(l)?`<span class="c">${esc(l)}</span>`:esc(l).replace(/(\s{2,}#.*)$/,'<span class="c">$1</span>')).join('\n'); });
 $$('.codewrap').forEach(w=>{ const b=document.createElement('button'); b.type='button'; b.className='btn small copy'; b.textContent='Copiar';
   b.addEventListener('click',async()=>{ const raw=w.querySelector('code').dataset.raw||w.querySelector('code').textContent;
