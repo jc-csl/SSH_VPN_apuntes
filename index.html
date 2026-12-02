@@ -1478,26 +1478,32 @@ curl localhost:8081
   </details>
 </section>
 
-<section class="slide" id="s6-2" data-title="Proxy SOCKS y tsocks">
-  <span class="kicker">6.5 · Tunneling 3 y 4</span>
+<section class="slide" id="s6-2" data-title="Proxy SOCKS">
+  <span class="kicker">6.5 · Tunneling 3</span>
   <h2>Proxy SOCKS (<code>-D</code>): la "VPN del pobre"</h2>
   <div class="cols">
     <div class="prose">
-      <p><b>Objetivo:</b> crear un proxy. Todo el tráfico de tu navegador sale a Internet <b>desde la IP del servidor</b>.</p>
-      <div class="codewrap"><pre class="sh"><code>ssh -D 1080 -N -f server_aula      # proxy SOCKS en localhost:1080
-curl --socks5-hostname localhost:1080 ifconfig.me   # probar desde la terminal
+      <p>Con <code>-D</code>, ssh abre en tu PC un <b>proxy SOCKS5</b> (<code>localhost:1080</code>). Cada conexión que le entrega el navegador viaja <b>cifrada</b> por SSH hasta el servidor, y es <b>el servidor</b> quien la abre hacia la web. La web ve la <b>IP pública del servidor</b>, no la tuya.</p>
+      <pre class="txt"><code>Navegador ─► localhost:1080 ══ SSH cifrado ══► servidor ─► web
+ (tu PC)        (ssh -D)                       (aws)     ve la IP de aws</code></pre>
+      <p><b>Para qué sirve:</b> <b>cambiar la IP de origen al navegar.</b> Así ves una web como la ve alguien de otro país (idioma, precios, contenido bloqueado por región), pruebas tu propia web desde fuera o navegas cifrado desde una Wi-Fi pública hasta tu servidor.</p>
+      <div class="codewrap"><pre class="sh"><code>curl ifconfig.me                   # tu IP pública de siempre
+ssh -D 1080 -N -f aws              # proxy SOCKS en localhost:1080
+curl --socks5-hostname localhost:1080 ifconfig.me   # ahora, la IP de aws
 pkill -f "ssh -D 1080"             # eliminar el proxy</code></pre></div>
       <p><b>Navegador:</b> Configuración de red → Proxy manual → <b>SOCKS v5</b>, host <code>localhost</code>, puerto <code>1080</code>. En Firefox marca "DNS a través del proxy".</p>
     </div>
     <div class="stack">
-      <div class="callout copper"><b>Problema:</b> muchas apps de terminal (<code>curl</code> sin opciones, <code>apt</code>, <code>nc</code>, <code>mysql</code>) no tienen opción de proxy. <b>Solución:</b> <code>tsocks</code> "envuelve" el comando y lo obliga a usar el proxy. Sirve para cualquier protocolo TCP.</div>
-      <pre class="txt"><code># /etc/tsocks.conf
-local = 192.168.8.0/255.255.255.0   # red local: no va por el proxy
-server = 127.0.0.1                  # dónde está el proxy SOCKS
-server_type = 5                     # SOCKS 5
-server_port = 1080                  # puerto del ssh -D</code></pre>
-      <div class="callout"><b>Alternativa moderna:</b> <code>proxychains4</code> (paquete <code>proxychains4</code>), con la misma idea: <code>proxychains4 curl ifconfig.me</code>.</div>
-      <div class="callout"><b>Si el servidor está en tu misma red</b>, sale con la misma IP pública que tú: para demostrar que el tráfico pasa por él, captura en el servidor con <code>sudo tcpdump -i any port 80 -n</code>.</div>
+      <div class="callout copper"><b>¿Por qué "del pobre"?</b> Parece una VPN (cambias de IP y el tráfico va cifrado) y no hay que instalar nada: basta una cuenta SSH en un servidor. Pero <b>no es una VPN</b>:</div>
+      <div class="tw"><table>
+        <tr><th></th><th>Proxy SOCKS (<code>ssh -D</code>)</th><th>VPN</th></tr>
+        <tr><td>Qué tráfico</td><td>Solo el de las apps configuradas con el proxy (el navegador)</td><td>Todo el del equipo</td></tr>
+        <tr><td>Protocolos</td><td>TCP (web)</td><td>Todo IP: TCP, UDP, ping</td></tr>
+        <tr><td>Instalación</td><td>Ninguna: ssh y una cuenta</td><td>Software VPN en los dos extremos</td></tr>
+        <tr><td>Tu equipo</td><td>No cambia (ni IP ni rutas)</td><td>Tiene una interfaz y una IP nuevas</td></tr>
+      </table></div>
+      <div class="callout warn"><b>DNS:</b> usa <code>--socks5-hostname</code> (o "DNS a través del proxy" en Firefox). Con <code>--socks5</code> el nombre se resuelve en tu red, y esas consultas DNS delatan qué webs visitas.</div>
+      <div class="callout"><b>Nota:</b> las apps que no admiten proxy (<code>nc</code>, <code>mysql</code>, <code>apt</code>…) también pueden usarlo para otros protocolos TCP con un "envoltorio" como <code>tsocks</code> o <code>proxychains4</code> (ejercicio 6.7).</div>
     </div>
   </div>
 </section>
@@ -1527,7 +1533,9 @@ curl --socks5-hostname localhost:1080 ifconfig.me
 │ 54.234.203.133                   # la IP de la EC2
 curl --socks5-hostname localhost:1080 ipinfo.io
 │ "city": "Ashburn", "region": "Virginia", "org": "AS14618 Amazon.com, Inc."
-pkill -f "ssh -D 1080"</code></pre></div>
+pkill -f "ssh -D 1080"
+# Solo usan el proxy las apps que lo admiten (navegador, curl --socks5-hostname).
+# Para otros protocolos sin opción de proxy existen tsocks o proxychains4 (ej. 6.7).</code></pre></div>
   </details>
 </section>
 
