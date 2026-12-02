@@ -113,12 +113,13 @@ async function ask(text,hidden){ E.out.push({s:text,c:''});
   if(E.answers) E.out.push({s:(hidden?'':v)+'\n',c:''}); return v; }
 
 function machine(name,o){ const M={name,host:o.host,ips:o.ips,pub:o.pub||null,inet:o.inet!==false,iface:o.iface||'eth0',gw:o.gw||null,os:o.os||'Ubuntu 22.04.5 LTS',
-  users:o.users,f:{},d:new Set(['/']),mode:{},pkgs:new Set(o.pkgs||[]),svc:o.svc||[],sysctl:{'net.ipv4.ip_forward':'0'},links:{},routes:[],nat:[],mounts:{},sshdUp:o.sshd!==false,eff:null,agent:null,hostTok:'H'+rnd(23)};
+  users:o.users,f:{},d:new Set(['/']),mode:{},pkgs:new Set(o.pkgs||[]),svc:o.svc||[],sysctl:{'net.ipv4.ip_forward':'0'},links:{},routes:[],nat:[],fwd:[],wg:{},enabled:new Set(),ctr:{},images:new Set(),wgLog:{},udpFwd:o.udpFwd||null,pubDirect:!!o.pubDirect,mounts:{},sshdUp:o.sshd!==false,eff:null,agent:null,hostTok:'H'+rnd(23)};
   E.keys[M.hostTok]={type:'ed25519',comment:'root@'+M.host,pass:''};
   for(const u in M.users) mkdirp(M,M.users[u].home);
   ['/etc/ssh/sshd_config.d','/tmp','/var/log','/etc/pam.d'].forEach(d=>mkdirp(M,d));
   if(o.sshd!==false){ M.f['/etc/ssh/sshd_config']=UBUNTU_SSHD; M.f['/etc/pam.d/sshd']=PAM_SSHD; M.f['/etc/ssh/ssh_host_ed25519_key.pub']=`ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${M.hostTok} root@${M.host}\n`; M.eff=sshdParse(M).eff; }
-  M.routes=M.gw?[{net:'0.0.0.0/0',via:M.gw,dev:M.iface,def:true},{net:M.ips[0].replace(/\.\d+$/,'.0')+'/24',dev:M.iface,src:M.ips[0]}]:[{net:'0.0.0.0/0',via:M.ips[0].replace(/\.\d+$/,'.1'),dev:M.iface,def:true}];
+  M.routes=[{net:'0.0.0.0/0',via:M.gw||M.ips[0].replace(/\.\d+$/,'.1'),dev:M.iface,def:true},...M.ips.map((ip,i)=>({net:cidrNet(ip+'/'+pfx(ip)),dev:i?'eth'+i:M.iface,src:ip}))];
+  wr(M,'/etc/sysctl.conf',SYSCTL_CONF); mkdirp(M,'/etc/sysctl.d');
   E.M[name]=M; return M; }
 function mkdirp(M,p){ while(p!=='/'&&!M.d.has(p)){ M.d.add(p); p=dirname(p); } }
 function owner(M,p){ for(const u in M.users){ const h=M.users[u].home; if(u!=='root'&&(p===h||p.startsWith(h+'/'))) return u; } return 'root'; }
@@ -150,8 +151,9 @@ function pamStack(M){ return (M.f['/etc/pam.d/sshd']||'').split('\n').map(l=>l.r
   .map(l=>/pam_google_authenticator\.so/.test(l)&&/^auth\s/.test(l)?{ga:true,nullok:/\bnullok\b/.test(l)}:/^@include\s+common-auth/.test(l)?{pw:true}:null).filter(Boolean); }
 
 /* ── red ── */
-function byIp(ip){ return Object.values(E.M).find(m=>m.ips.includes(ip)||(m.pub===ip&&ip!==NAT_AULA)); }
+function byIp(ip){ return Object.values(E.M).find(m=>m.ips.includes(ip)||(m.wg&&wgOwns(m,ip))||(m.pub===ip&&ip!==NAT_AULA&&!m.ctrOf)); }
 function resolveName(M,h){ if(h==='localhost'||h==='127.0.0.1') return {T:M,ip:'127.0.0.1'};
+  if(E.dns&&E.dns[h]) return {T:byIp(E.dns[h])||null,ip:E.dns[h]};
   if(isIp(h)){ const w=Object.keys(WEB).find(k=>WEB[k]===h); return w?{T:null,ip:h,web:w}:{T:byIp(h)||null,ip:h}; }
   const N={bastion:'192.168.8.110',interno:'10.10.0.20',servidor:SERVER}; if(N[h]) return {T:byIp(N[h]),ip:N[h]};
   if(WEB[h]) return {T:null,ip:WEB[h],web:h}; return null; }
@@ -164,7 +166,7 @@ function connect(M,host,port,d=0){ if(d>6) return {err:'timeout'};
   const r=resolveName(M,host); if(!r) return {err:'resolve'};
   if(M.name==='pc'&&E.shuttle&&r.ip!=='127.0.0.1'&&shuttles(r.ip)) return connect(E.shuttle.via,r.ip,port,d+1);
   if(r.web){ if(!egress(M,r.ip)) return {err:'timeout'}; return {ok:true,web:r.web,from:M}; }
-  const T=r.T; if(!T||!reach(M,T,r.ip)) return {err:'timeout'};
+  let T=r.T; const w=r.ip==='127.0.0.1'?null:wgEntry(M,r.ip); if(w){ if(!w.ok) return {err:'timeout'}; T=w.T; } else if(!T||!reach(M,T,r.ip)) return {err:'timeout'};
   const l=listeners(T).find(l=>l.port===port&&(l.bind==='0.0.0.0'||l.bind===r.ip||(T===M&&l.bind==='127.0.0.1'&&r.ip==='127.0.0.1')));
   if(!l) return {err:'refused'};
   const t=l.tun; if(!t) return {ok:true,T,svc:l};
@@ -174,6 +176,7 @@ function connect(M,host,port,d=0){ if(d>6) return {err:'timeout'};
 function shuttles(ip){ const s=E.shuttle; return s&&s.nets.some(n=>inCidr(ip,n))&&!s.excl.some(n=>inCidr(ip,n)); }
 // IP pública con la que M sale a Internet (o null si no sale)
 function egress(M,dst){ if(M.name==='pc'&&shuttles(dst)) return egress(E.shuttle.via,dst);
+  const w=wgEntry(M,dst); if(w){ if(!w.ok) return null; E.traffic.push({m:M.name,dst,port:80}); return w.pub||null; }
   const rt=route(M,dst); if(rt&&rt.dev==='tun0'){ const v=vpnOk(); if(!v.ok) return null; return egress(E.M.aws,dst); }
   if(!M.inet) return null; E.traffic.push({m:M.name,dst,port:80}); return M.pub; }
 function route(M,ip){ let best=null; for(const r of M.routes){ if(inCidr(ip,r.net)&&(!best||+(r.net.split('/')[1]||32)>+(best.net.split('/')[1]||32))) best=r; } return best; }
@@ -186,7 +189,7 @@ function vpnOk(){ const P=E.M.pc, A=E.M.aws, a=P.links.tun0, b=A.links.tun0;
 
 /* ── sesiones ── */
 const cur=()=>E.stack[E.stack.length-1];
-function sess(M,user,o={}){ const U=M.users[user]; return {M,user,home:U.home,cwd:U.home,x11:false,agent:null,sudo:false,...o}; }
+function sess(M,user,o={}){ const U=M.users[user]; return {M,user,home:U.home,cwd:U.home,x11:false,agent:null,sudo:false,docker:!!U.docker,...o}; }
 function prompt(){ const s=cur(); if(s.sftp) return {sftp:true}; const h=s.home, p=s.cwd===h?'~':s.cwd.startsWith(h+'/')?'~'+s.cwd.slice(h.length):s.cwd; return {user:s.user,host:s.M.host,path:p,root:s.user==='root',remote:E.stack.length>1}; }
 function loc(s,p){ const a=norm(s.cwd,p); const mps=Object.keys(s.M.mounts).sort((x,y)=>y.length-x.length);
   for(const mp of mps) if(a===mp||a.startsWith(mp+'/')){ const mt=s.M.mounts[mp]; return {M:mt.M,p:norm('/',mt.rp+a.slice(mp.length)),u:mt.user,mounted:true}; }
@@ -195,9 +198,9 @@ function loc(s,p){ const a=norm(s.cwd,p); const mps=Object.keys(s.M.mounts).sort
 function dirOk(L){ for(let d=dirname(L.p);d!=='/';d=dirname(d)){ const m=L.M.mode[d]; if(m!=null&&owner(L.M,d)!==L.u&&!(m&0o005)) return false; } return true; }
 function canW(L){ if(L.u==='root') return true; const h=L.M.users[L.u]&&L.M.users[L.u].home; return L.p.startsWith('/tmp/')||(h&&(L.p===h||L.p.startsWith(h+'/'))); }
 function canR(L){ if(L.u==='root') return true; if(L.p.startsWith('/root')||/ssh_host_.*_key$/.test(L.p)||L.p==='/etc/shadow') return false; if(!dirOk(L)) return false; const o=owner(L.M,L.p); return o===L.u||(modeOf(L.M,L.p)&0o004); }
-function readF(L,name){ if(isDir(L.M,L.p)) die(`${name}: ${L.p}: Is a directory`); if(!isFile(L.M,L.p)) die(`${name}: No such file or directory`); if(!canR(L)) die(`${name}: Permission denied`); return L.M.f[L.p]; }
-function writeF(L,c,append,name){ if(isDir(L.M,L.p)) die(`${name}: Is a directory`); if(!isDir(L.M,dirname(L.p))) die(`${name}: No such file or directory`); if(!canW(L)) die(`${name}: Permission denied`);
-  const neu=!isFile(L.M,L.p); wr(L.M,L.p,(append&&!neu?L.M.f[L.p]:'')+c,neu?0o666&~(L.M.umask??0o022):null); }
+function readF(L,name){ if(L.p.startsWith('/proc/sys/')) return (L.M.sysctl[L.p.slice(10).replace(/\//g,'.')]??'0')+'\n'; if(isDir(L.M,L.p)) die(`${name}: ${L.p}: Is a directory`); if(!isFile(L.M,L.p)) die(`${name}: No such file or directory`); if(!canR(L)) die(`${name}: Permission denied`); return L.M.f[L.p]; }
+function writeF(L,c,append,name){ if(L.p.startsWith('/proc/sys/')){ if(L.u!=='root') die(`${name}: Permission denied`); L.M.sysctl[L.p.slice(10).replace(/\//g,'.')]=c.trim(); return; } if(isDir(L.M,L.p)) die(`${name}: Is a directory`); if(!isDir(L.M,dirname(L.p))) die(`${name}: No such file or directory`); if(!canW(L)) die(`${name}: Permission denied`);
+  if(!dirOk(L)) die(`${name}: Permission denied`); const neu=!isFile(L.M,L.p); wr(L.M,L.p,(append&&!neu?L.M.f[L.p]:'')+c,neu?0o666&~(E.umask??0o022):null); }
 
 /* ── claves ── */
 function newKey(type,comment,pass,bits){ const tok='K'+rnd(23); E.keys[tok]={type,comment,pass:pass||'',bits:bits||(type==='rsa'?3072:256)}; return tok; }
@@ -226,8 +229,9 @@ async function sshConnect(s,opt,quietBanner){
   let from=s.M;
   if(jump){ const jm=jump.match(/^(?:([^@]+)@)?([^:]+)(?::(\d+))?$/); if(!jm) die(`ssh: Could not resolve hostname ${jump}: Name or service not known`); const J=await sshConnect(s,{user:jm[1],host:jm[2],port:jm[3],ids:[],o:{}},true); from=J.T; }
   const r=resolveName(from,host); if(!r) die(`ssh: Could not resolve hostname ${host}: Name or service not known`);
-  if(r.web||!r.T||!reach(from,r.T,r.ip)) die(`ssh: connect to host ${host} port ${port}: Connection timed out`);
-  const T=r.T; const L=listeners(T).find(l=>l.port===port&&l.name==='sshd');
+  const w=r.web||r.ip==='127.0.0.1'?null:wgEntry(from,r.ip);
+  if(r.web||(w?!w.ok:(!r.T||!reach(from,r.T,r.ip)))) die(`ssh: connect to host ${host} port ${port}: Connection timed out`);
+  const T=w?w.T:r.T; const L=listeners(T).find(l=>l.port===port&&l.name==='sshd');
   if(!L){ const tl=listeners(T).find(l=>l.port===port&&l.tun); if(!tl||(tl.bind==='127.0.0.1'&&T!==from)) die(`ssh: connect to host ${host} port ${port}: Connection refused`); }
   // known_hosts
   const kname=port===22?host:`[${host}]:${port}`, khp=s.home+'/.ssh/known_hosts', kh=s.M.f[khp]||'';
@@ -365,7 +369,7 @@ async function subst(s,t,here){ let o='', q=false;
       o+=buf.join('').replace(/\n+$/,''); i=j-1; continue; }
     o+=ch; }
   return o; }
-async function runCmd(s,toks,stdin){ const argv=toks.flatMap(t=>expand(s,t)); const [name,...a]=argv;
+async function runCmd(s,toks,stdin){ const argv=toks.flatMap(t=>expand(s,t)); const [name,...a]=argv; E.umask=s.umask??0o022;
   if(!name) return 0;
   if(s.sftp) return sftpCmd(s,argv);
   const f=C[name];
@@ -381,7 +385,8 @@ C.help=()=>{ say(`Comandos del laboratorio (Linux):
   SSH:     ssh  ssh-keygen  ssh-copy-id  ssh-agent  ssh-add  scp  sftp  rsync  sshfs  fusermount3 -u
   Red:     curl  nc -vz  ping  ss -tulpn  ip a | ip route  mysql  tcpdump  tsocks  sshuttle
   Procesos: ps | ps aux | ps -ef  pgrep -af  pkill [-f]  kill PID  killall  echo $?
-  Sistema: sudo  apt install  systemctl restart|status ssh  sshd -t | sshd -T  sysctl -w  iptables  google-authenticator  movil
+  Sistema: sudo  apt install  systemctl restart|status ssh  sshd -t | sshd -T  sysctl -w|-p  iptables  google-authenticator  movil  reboot  umask
+  VPN:     wg genkey|pubkey|show  wg-quick up|down  systemctl enable --now wg-quick@wg0  ip a | ip route get  docker compose up -d|logs|ps  docker exec
 Máquinas: pc-aula (tu PC), ${SERVER} (server del aula), bastion (192.168.8.110), interno (10.10.0.20, solo desde bastion), aws (${AWS_IP}).
 Pipes (|), &&, ;, > y >> funcionan. Ctrl+C cancela una pregunta. "exit" cierra la sesión remota.`,'m'); };
 C.clear=()=>{ E.clearReq=true; };
@@ -392,12 +397,12 @@ C.id=s=>say(s.user==='root'?'uid=0(root) gid=0(root) groups=0(root)':`uid=1000($
 C.history=()=>E.hist.forEach((h,i)=>say(String(i+1).padStart(5)+'  '+h.cmd));
 C.uptime=()=>say(' 09:41:07 up 3 days,  2:17,  1 user,  load average: 0.08, 0.03, 0.01');
 C.wsl=()=>say('Ya estás en la terminal Linux (WSL) del laboratorio.','m');
-C.cd=(s,a)=>{ const p=a[0]?a[0]:s.home; const L=loc(s,p); if(!isDir(L.M,L.p)) die(`bash: cd: ${p}: No such file or directory`); if(L.p.startsWith('/root')&&s.user!=='root') die(`bash: cd: ${p}: Permission denied`); s.cwd=norm(s.cwd,p); };
+C.cd=(s,a)=>{ const p=a[0]?a[0]:s.home; const L=loc(s,p); if(!isDir(L.M,L.p)) die(`bash: cd: ${p}: No such file or directory`); if((L.p.startsWith('/root')&&s.user!=='root')||!dirOk({...L,p:L.p+'/x'})) die(`bash: cd: ${p}: Permission denied`); s.cwd=norm(s.cwd,p); };
 C.ls=(s,a)=>{ const fl=a.filter(x=>x.startsWith('-')).join(''), ps=a.filter(x=>!x.startsWith('-')); const all=/a/.test(fl), long=/l/.test(fl);
   for(const p of ps.length?ps:['.']){ const L=loc(s,p);
     if(isFile(L.M,L.p)){ say(long?lsl(L.M,L.p,p):p); continue; }
     if(!isDir(L.M,L.p)){ say(`ls: cannot access '${p}': No such file or directory`,'e'); continue; }
-    if(!canR({...L,p:L.p+'/x'})&&L.p.startsWith('/root')) die(`ls: cannot open directory '${p}': Permission denied`);
+    if(!dirOk({...L,p:L.p+'/x'})||(!canR({...L,p:L.p+'/x'})&&L.p.startsWith('/root'))) die(`ls: cannot open directory '${p}': Permission denied`);
     if(ps.length>1) say(p+':');
     let k=kids(L.M,L.p); if(!all) k=k.filter(n=>!n.startsWith('.'));
     if(long){ say('total '+k.length*4); if(all){ say(lsl(L.M,L.p,'.')); } k.forEach(n=>say(lsl(L.M,L.p+'/'+n,n))); }
@@ -425,8 +430,8 @@ C.chmod=(s,a)=>{ const [m,...ps]=a.filter(x=>x!=='-R'); if(!ps.length) die('chmo
   ps.forEach(p=>{ const L=loc(s,p); if(!isFile(L.M,L.p)&&!isDir(L.M,L.p)) die(`chmod: cannot access '${p}': No such file or directory`); if(!canW(L)) die(`chmod: changing permissions of '${p}': Operation not permitted`);
     let v=modeOf(L.M,L.p);
     if(/^[0-7]{3,4}$/.test(m)) v=parseInt(m,8);
-    else { const mm=m.match(/^([ugoa]*)([+-=])([rwx]+)$/); if(!mm) die(`chmod: invalid mode: '${m}'`); const who=mm[1]||'a', bits=(mm[3].includes('r')?4:0)|(mm[3].includes('w')?2:0)|(mm[3].includes('x')?1:0);
-      let mask=0; if(/[ua]/.test(who)) mask|=bits<<6; if(/[ga]/.test(who)) mask|=bits<<3; if(/[oa]/.test(who)) mask|=bits; v=mm[2]==='+'?v|mask:mm[2]==='-'?v&~mask:mask; }
+    else for(const part of m.split(',')){ const mm=part.match(/^([ugoa]*)([+=-])([rwx]*)$/); if(!mm||(!mm[3]&&mm[2]!=='=')) die(`chmod: invalid mode: '${m}'`); const who=mm[1]||'a', bits=(mm[3].includes('r')?4:0)|(mm[3].includes('w')?2:0)|(mm[3].includes('x')?1:0);
+      let mask=0, all=0; if(/[ua]/.test(who)){ mask|=bits<<6; all|=7<<6; } if(/[ga]/.test(who)){ mask|=bits<<3; all|=7<<3; } if(/[oa]/.test(who)){ mask|=bits; all|=7; } v=mm[2]==='+'?v|mask:mm[2]==='-'?v&~mask:(v&~all)|mask; }
     L.M.mode[L.p]=v; }); };
 C.grep=(s,a,stdin)=>{ const fl=a.filter(x=>/^-[a-zA-Z]+$/.test(x)).join(''), r=a.filter(x=>!/^-[a-zA-Z]+$/.test(x)); const pat=r[0]; if(pat==null) die('Usage: grep [OPTION]... PATTERNS [FILE]...');
   let re; try{ re=new RegExp(pat,/i/.test(fl)?'i':''); }catch(e){ re=new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),/i/.test(fl)?'i':''); }
@@ -442,7 +447,8 @@ C.sed=(s,a)=>{ if(!a.includes('-i')) die('sed: en el laboratorio usa sed -i \'s/
     let re; try{ re=new RegExp(m[2],m[4]?'g':''); }catch(e){ die('sed: -e expression #1: invalid regex'); } wr(L.M,L.p,t.split('\n').map(l=>l.replace(re,m[3].replace(/\\\//g,'/'))).join('\n')); } };
 for(const ed of ['nano','vi','vim','code','gedit-text']) C[ed]=(s,a)=>{ const p=a.filter(x=>!x.startsWith('-'))[0]; if(!p) die(`${ed}: indica el fichero que quieres editar`); const L=loc(s,p);
   if(isDir(L.M,L.p)) die(`"${p}" is a directory`); if(!isDir(L.M,dirname(L.p))) die(`[ Directory '${dirname(p)}' does not exist ]`); if(isFile(L.M,L.p)&&!canR(L)) die(`[ Error reading ${p}: Permission denied ]`);
-  E.edit={title:`${ed==='code'?'nano':ed} ${p} · ${s.user}@${s.M.host}${canW(L)?'':' · SOLO LECTURA (te falta sudo)'}`,text:L.M.f[L.p]||'',L,ro:!canW(L)}; };
+  if(!dirOk(L)) die(`[ Error reading ${p}: Permission denied ]`);
+  E.edit={title:`${ed==='code'?'nano':ed} ${p} · ${s.user}@${s.M.host}${canW(L)?'':' · SOLO LECTURA (te falta sudo)'}`,text:L.M.f[L.p]||'',L,ro:!canW(L),um:s.umask}; };
 
 C.sudo=async(s,a,stdin,toks)=>{ if(!a.length) die('usage: sudo -h | -K | -k | -V');
   const U=s.M.users[s.user];
@@ -450,7 +456,7 @@ C.sudo=async(s,a,stdin,toks)=>{ if(!a.length) die('usage: sudo -h | -K | -k | -V
     if(!s.sudo&&!U.nopass){ let ok=false; for(let i=0;i<3&&!ok;i++){ const v=await ask(`[sudo] password for ${s.user}: `,true); ok=v===U.pass; if(!ok&&i<2) say('Sorry, try again.'); } if(!ok) die('sudo: 3 incorrect password attempts'); }
     s.sudo=true; }
   if(a[0]==='-i'||(a[0]==='su'&&a.length<=2)){ E.stack.push(sess(s.M,'root',{parentSudo:true})); return 0; }
-  const r=sess(s.M,'root',{cwd:s.cwd,agent:s.agent}); return runCmd(r,toks.slice(a[0]==='-E'?1:0).map(t=>t.q?t:{v:t.v.replace(/^~(?=\/|$)/,s.home),q:''}),stdin); };
+  const r=sess(s.M,'root',{cwd:s.cwd,agent:s.agent,umask:s.umask}); return runCmd(r,toks.slice(a[0]==='-E'?1:0).map(t=>t.q?t:{v:t.v.replace(/^~(?=\/|$)/,s.home),q:''}),stdin); };
 C.su=(s,a)=>{ if(s.user!=='root') die('su: Authentication failure'); };
 C.exit=s=>{ if(E.stack.length<2){ say('(Estás en tu PC: no hay sesión remota que cerrar.)','m'); return; }
   const x=E.stack.pop(); if(x.parentSudo){ say('logout'); return; }
@@ -458,14 +464,18 @@ C.exit=s=>{ if(E.stack.length<2){ say('(Estás en tu PC: no hay sesión remota q
 C.logout=C.exit;
 
 /* sistema */
-const PKG={sshfs:'sshfs',sshuttle:'sshuttle',tsocks:'tsocks','libpam-google-authenticator':'libpam-google-authenticator',rsync:'rsync','openssh-server':'openssh-server','mysql-client':'mysql-client',netcat:'netcat-openbsd','netcat-openbsd':'netcat-openbsd',tcpdump:'tcpdump',curl:'curl',proxychains4:'proxychains4',gedit:'gedit'};
+const PKG={sshfs:'sshfs',sshuttle:'sshuttle',tsocks:'tsocks','libpam-google-authenticator':'libpam-google-authenticator',rsync:'rsync','openssh-server':'openssh-server','mysql-client':'mysql-client',netcat:'netcat-openbsd','netcat-openbsd':'netcat-openbsd',tcpdump:'tcpdump',curl:'curl',proxychains4:'proxychains4',gedit:'gedit',wireguard:'wireguard','wireguard-tools':'wireguard-tools',openresolv:'openresolv',resolvconf:'resolvconf','docker.io':'docker.io','docker-compose-v2':'docker-compose-v2'};
+const PKG_DEPS={wireguard:['wireguard-tools'],'docker-compose-v2':['docker.io']};
 C.apt=C['apt-get']=(s,a)=>{ const op=a[0]; if(op==='update'){ needRoot(s,'Reading package lists... Done\nE: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)\nE: Unable to lock directory /var/lib/apt/lists/'); say('Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease\nReading package lists... Done\nBuilding dependency tree... Done\nAll packages are up to date.'); return; }
   if(op!=='install') die('E: en el laboratorio: apt update | apt install <paquete>');
   needRoot(s,'E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), are you root?');
   for(const p of a.slice(1).filter(x=>!x.startsWith('-'))){ if(!PKG[p]) die(`E: Unable to locate package ${p}`);
     if(s.M.pkgs.has(p)){ say(`${p} is already the newest version.`); continue; }
-    s.M.pkgs.add(p); if(p==='tsocks') wr(s.M,'/etc/tsocks.conf','# tsocks.conf: configuración de ejemplo\n# local = 192.168.0.0/255.255.255.0\nserver = 192.168.0.1\nserver_type = 4\nserver_port = 1080\n');
-    say(`Reading package lists... Done\nBuilding dependency tree... Done\nThe following NEW packages will be installed:\n  ${p}\n0 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.\nSetting up ${p} ...`); } };
+    const extra=(PKG_DEPS[p]||[]).filter(d=>!s.M.pkgs.has(d)); [p,...extra].forEach(x=>s.M.pkgs.add(x));
+    if(p==='wireguard'||p==='wireguard-tools'){ if(!isDir(s.M,'/etc/wireguard')){ mkdirp(s.M,'/etc/wireguard'); s.M.mode['/etc/wireguard']=0o700; } }
+    if(p==='openresolv'||p==='resolvconf') s.M.pkgs.add('resolvconf-any');
+    if(p==='tsocks') wr(s.M,'/etc/tsocks.conf','# tsocks.conf: configuración de ejemplo\n# local = 192.168.0.0/255.255.255.0\nserver = 192.168.0.1\nserver_type = 4\nserver_port = 1080\n');
+    say(`Reading package lists... Done\nBuilding dependency tree... Done\nThe following NEW packages will be installed:\n  ${[p,...extra].join(' ')}\n0 upgraded, ${1+extra.length} newly installed, 0 to remove and 0 not upgraded.\n${[...extra,p].map(x=>`Setting up ${x} ...`).join('\n')}`); } };
 C.systemctl=(s,a)=>{ const op=a[0], u=(a[1]||'').replace(/\.service$/,''); if(!['ssh','sshd','ssh.socket'].includes(u.replace('.socket','.socket'))) die(`Unit ${a[1]||''}.service could not be found.`);
   if(!s.M.eff&&!s.M.f['/etc/ssh/sshd_config']) die(`Unit ${u}.service could not be found.`);
   if(op==='status'){ say(`● ssh.service - OpenBSD Secure Shell server\n     Loaded: loaded (/lib/systemd/system/ssh.service; enabled; vendor preset: enabled)\n     Active: ${s.M.sshdUp?'active (running)':'failed (Result: exit-code)'} since Thu 2026-11-19 09:02:11 UTC\n   Main PID: 812 (sshd)`,s.M.sshdUp?'':'e'); if(s.M.sshdUp) say(`             └─812 "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"`); return; }
@@ -566,16 +576,16 @@ function urlOf(u){ const m=u.replace(/^https?:\/\//,'').match(/^([^/:]+)(?::(\d+
 C.curl=async(s,a)=>{ let proxy=null, url=null; for(let i=0;i<a.length;i++){ const x=a[i]; if(x==='--socks5'||x==='--socks5-hostname'||x==='-x'||x==='--proxy') proxy=a[++i]; else if(!x.startsWith('-')) url=x; }
   if(!url) die('curl: try \'curl --help\' for more information'); return doCurl(s,url,proxy?(await viaSocks(s,proxy)).srv:null); };
 function doCurl(s,url,from){ const u=urlOf(url); const r=connect(from||s.M,u.host,u.port); if(!r.ok) die(cerr(r,u.host,u.port,'curl'));
-  if(r.web){ const ip=egress(r.from,WEB[r.web]); E.seen.push({ip,from:s.M.name,via:r.from.name}); say(webBody(r.web,ip)); return; }
-  if(r.svc&&r.svc.http){ E.seen.push({svc:r.svc.name,from:s.M.name}); say(r.svc.http); return; }
+  if(r.web){ const ip=egress(r.from,WEB[r.web]); E.seen.push({ip,from:s.M.name,via:r.from.name,wg:Object.keys(r.from.wg).length>0,full:!!wgFull(r.from)}); say(webBody(r.web,ip)); return; }
+  if(r.svc&&r.svc.http){ E.seen.push({svc:r.svc.name,from:s.M.name,host:u.host}); say(r.svc.http); return; }
   if(r.svc&&r.svc.name==='sshd') { say('SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10'); die('curl: (1) Received HTTP/0.9 when not allowed'); }
   die('curl: (52) Empty reply from server'); }
 C.nc=C.netcat=(s,a)=>{ const r0=a.filter((x,i)=>!x.startsWith('-')&&a[i-1]!=='-w'); const [host,port]=r0; if(!port) die('usage: nc [-46CDdFhklNnrStUuvZz] destination port'); const r=connect(s.M,host,+port);
   if(!r.ok) die(cerr(r,host,port,'nc')); E.seen.push({nc:host+':'+port,from:s.M.name,svc:r.svc&&r.svc.name}); say(`Connection to ${host} ${port} port [tcp/${({22:'ssh',80:'http',3306:'mysql'})[port]||'*'}] succeeded!`); };
-C.ping=(s,a)=>{ const host=a.filter(x=>!x.startsWith('-')&&!/^\d+$/.test(x)).pop(); const n=+(a[a.indexOf('-c')+1])||3; let ok;
+C.ping=(s,a)=>{ const host=a.filter(x=>!x.startsWith('-')&&!/^\d+$/.test(x)).pop(); if(!host) die('ping: usage error: Destination address required'); const n=+(a[a.indexOf('-c')+1])||3; let ok, t2=0;
   const t=s.M.links.tun0; if(t&&host===t.peer){ const v=vpnOk(); const o=s.M===E.M.pc?E.M.aws.links.tun0:E.M.pc.links.tun0; ok=t.up&&t.addr&&o&&o.up&&o.addr; if(ok&&!v.ok&&v.why.includes('ip_forward')) ok=true; }
-  else { const r=resolveName(s.M,host); if(!r) die(`ping: ${host}: Name or service not known`); ok=r.web?!!egress(s.M,r.ip):r.T&&reach(s.M,r.T,r.ip); }
-  say(`PING ${host} 56(84) bytes of data.`); if(ok) for(let i=1;i<=n;i++) say(`64 bytes from ${host}: icmp_seq=${i} ttl=64 time=${(t&&host===t.peer?85:1)+i*0.3} ms`);
+  else { const r=resolveName(s.M,host); if(!r) die(`ping: ${host}: Name or service not known`); if(r.web) ok=!!egress(s.M,r.ip); else { const w=r.ip==='127.0.0.1'?null:wgEntry(s.M,r.ip); ok=w?w.ok:r.T&&reach(s.M,r.T,r.ip); if(w&&w.ok) t2=w.tun?18:2; } }
+  say(`PING ${host} 56(84) bytes of data.`); if(ok) for(let i=1;i<=n;i++) say(`64 bytes from ${host}: icmp_seq=${i} ttl=64 time=${((t&&host===t.peer?85:t2||1)+i*0.3).toFixed(1)} ms`);
   say(`\n--- ${host} ping statistics ---\n${n} packets transmitted, ${ok?n:0} received, ${ok?0:100}% packet loss`); if(ok) E.seen.push({ping:host,from:s.M.name}); return ok?0:1; };
 C.mysql=async(s,a)=>{ let h='localhost',P=3306; for(let i=0;i<a.length;i++){ if(a[i]==='-h') h=a[++i]; else if(a[i].startsWith('-h')&&a[i].length>2) h=a[i].slice(2); else if(a[i]==='-P') P=+a[++i]; else if(/^-P\d+/.test(a[i])) P=+a[i].slice(2); else if(a[i].startsWith('--port=')) P=+a[i].slice(7); else if(a[i].startsWith('--host=')) h=a[i].slice(7); }
   if(h==='localhost'&&!listeners(s.M).some(l=>l.name==='mysqld')) die("ERROR 2002 (HY000): Can't connect to local MySQL server through socket '/var/run/mysqld/mysqld.sock' (2)");
@@ -746,6 +756,493 @@ C.sshuttle=async(s,a)=>{ if(s.user!=='root'){ const U=s.M.users[s.user]; if(!s.s
   E.shuttle={via:cn.T,nets,excl,dns}; E.procs.push({pid:E.pid++,M:s.M,user:'root',cmd:'sshuttle '+a.join(' '),shuttle:true});
   say('c : Connected to server.'); say('(Simulador) sshuttle sigue en primer plano en una terminal real: abre otra terminal para probar. Aquí queda en segundo plano.','m'); };
 
+/* ════════════════ WireGuard ════════════════
+   Modelo: cada máquina tiene M.wg = {nombre: interfaz}. Un paquete que la tabla de rutas manda a una interfaz wg
+   va al [Peer] cuyas AllowedIPs lo contienen (crypto-routing); el otro extremo solo lo acepta si el origen está en
+   las AllowedIPs de SU [Peer] para nosotros. El handshake exige claves cruzadas correctas y que alguien sepa llegar
+   al otro (Endpoint IP:puerto UDP, con la redirección del router si la hay). */
+const WGKEY=/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
+function wgKeyFrom(seed){ const B='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; let h=hash(seed), s='';
+  for(let i=0;i<42;i++){ h=Math.imul(h^(h>>>15),2246822519)>>>0; h=(h+Math.imul(i+1,2654435761))>>>0; s+=B[(h>>>7)%64]; }
+  h=Math.imul(h^(h>>>13),3266489917)>>>0; return s+'AEIMQUYcgkosw048'[(h>>>5)%16]+'='; }
+const wgGen=()=>wgKeyFrom('k'+rnd(32)+Math.random());
+const wgPub=k=>k?wgKeyFrom('pub:'+k):null;
+const plen=c=>+(c.split('/')[1]??32);
+const n2ip=n=>[24,16,8,0].map(b=>Math.floor(n/2**b)%256).join('.');
+function cidrNet(c){ const [ip,b]=c.split('/'), bits=b==null?32:+b, n=ip2n(ip); return n2ip(bits?Math.floor(n/2**(32-bits))*2**(32-bits):0)+'/'+bits; }
+const isPriv=ip=>inCidr(ip,'10.0.0.0/8')||inCidr(ip,'172.16.0.0/12')||inCidr(ip,'192.168.0.0/16')||inCidr(ip,'100.64.0.0/10');
+const validIp=ip=>isIp(ip)&&ip.split('.').every(o=>+o<=255);
+const ifMatch=(pat,ifc)=>pat===ifc||(pat&&pat.endsWith('+')&&ifc.startsWith(pat.slice(0,-1)));
+function ifaceOf(M,ip){ const i=M.ips.findIndex(x=>sameNet(x,ip)); return i<0?null:i===0?M.iface:'eth'+i; }
+function srcFor(M,dev){ if(M.wg[dev]) return wgAddr(M.wg[dev]); if(dev===M.iface) return M.ips[0]; const m=dev.match(/^eth(\d+)$/); return m&&M.ips[+m[1]]||M.ips[0]; }
+const wgAddr=W=>W.addr[0]?W.addr[0].split('/')[0]:null;
+const wgOwns=(M,ip)=>Object.values(M.wg||{}).some(W=>W.addr.some(a=>a.split('/')[0]===ip));
+const own=(M,ip)=>ip==='127.0.0.1'||M.ips.includes(ip)||wgOwns(M,ip);
+const wgFull=M=>Object.values(M.wg).find(W=>W.full);
+const allW=()=>Object.values(E.M).flatMap(M=>Object.values(M.wg||{}).map(W=>({M,W})));
+const short=k=>k?k.slice(0,10)+'…':'(ninguna)';
+// ruta elegida para ip: tabla main (wg-quick añade las AllowedIPs) y, con túnel completo, la tabla 51820 para lo que iría por defecto
+function wgRoute(M,ip){ const F=wgFull(M); let best=null;
+  for(const r of M.routes){ if(F&&r.def) continue; if(inCidr(ip,r.net)&&(!best||plen(r.net)>plen(best.net))) best=r; }
+  if(!best&&F) return {net:'0.0.0.0/0',dev:F.name,table:'51820'};
+  return best; }
+function wgPeerFor(W,ip){ let best=null, bl=-1; for(const P of W.peers) for(const a of P.allowed){ if(a.includes(':')) continue; if(inCidr(ip,a)&&plen(a)>bl){ best=P; bl=plen(a); } } return best; }
+// ¿qué interfaz contesta en ip:puerto UDP? (directa, en la LAN o tras una redirección de puertos del router)
+function wgAt(ip,port){ for(const x of allW()){ const {M,W}=x;
+    if(M.ips.includes(ip)&&W.port===port&&!M.ctrOf) return x;
+    if(M.pub===ip){ if(M.udpFwd){ if(M.udpFwd[port]===W.port) return x; } else if(M.pubDirect&&W.port===port) return x; } }
+  return null; }
+const epReach=(M,ip)=>M.ips.some(x=>sameNet(x,ip))||(!isPriv(ip)&&M.inet);
+const seenAs=(A,ip)=>A.ips.some(x=>sameNet(x,ip))?A.ips.find(x=>sameNet(x,ip)):A.pub;
+function initiate(A,AW,AP){ const ep=AP.ep; if(!ep) return {ok:false,why:'noep'};
+  if(!ep.ip) return {ok:false,why:`no se puede resolver el Endpoint ${ep.host}`};
+  if(!epReach(A,ep.ip)) return {ok:false,why:`${A.host} no llega a ${ep.ip}: ${isPriv(ep.ip)?'es una IP privada de otra red (desde fuera hay que usar la IP pública o el nombre DNS del router)':'no tiene salida a Internet'}`};
+  const t=wgAt(ep.ip,ep.port);
+  if(!t) return {ok:false,why:`nada contesta en ${ep.ip}:${ep.port}/udp: el otro extremo no tiene WireGuard levantado, el puerto no coincide con su ListenPort o falta abrir/redirigir ese puerto UDP`};
+  if(wgPub(t.W.priv)!==AP.pub) return {ok:false,why:`la PublicKey del [Peer] en ${A.host} no es la clave pública de ${t.M.host}: el handshake no se completa (¿pegaste otra clave?)`};
+  const Q=t.W.peers.find(q=>q.pub===wgPub(AW.priv));
+  if(!Q) return {ok:false,why:`${t.M.host} no tiene ningún [Peer] con la clave pública de ${A.host} y descarta el handshake (¿pusiste allí la privada en vez de la pública?)`};
+  return {ok:true,N:t.M,W2:t.W,Q}; }
+const pairKey=(a,b)=>[a,b].sort().join('|');
+function hsSet(k,A,AW,epIp){ const h=E.wgHs[k]||(E.wgHs[k]={ep:{}}); h.t=Date.now(); h.ep[wgPub(AW.priv)]=`${seenAs(A,epIp)}:${AW.port}`; }
+// enlace entre M/W y su peer P. passive: solo mirar (wg show), sin generar tráfico salvo keepalive
+function wgLink(M,W,P,passive){ if(!W.priv) return {ok:false,why:`${W.name} de ${M.host} no tiene clave privada (PrivateKey)`};
+  const mine=wgPub(W.priv), k=pairKey(mine,P.pub);
+  const r=(!passive||P.ka)?initiate(M,W,P):{ok:false,why:'noep'};
+  if(r.ok){ hsSet(k,M,W,P.ep.ip); return r; }
+  const o=allW().find(x=>x.W!==W&&x.W.priv&&wgPub(x.W.priv)===P.pub);
+  if(!o) return {ok:false,why:r.why!=='noep'?r.why:`no hay ningún equipo con WireGuard levantado cuya clave pública sea la del [Peer] ${short(P.pub)}`};
+  const Q=o.W.peers.find(q=>q.pub===mine);
+  if(!Q) return {ok:false,why:`${o.M.host} no tiene un [Peer] con la clave pública de ${M.host}`};
+  if(!Q.ep) return {ok:false,why:r.why!=='noep'?r.why:`ninguno de los dos extremos tiene Endpoint: al menos uno debe saber dónde está el otro`};
+  const r2=initiate(o.M,o.W,Q); if(!r2.ok) return {ok:false,why:r2.why};
+  if(r2.W2!==W) return {ok:false,why:`el Endpoint de ${o.M.host} apunta a otra interfaz`};
+  if(!E.wgHs[k]&&!Q.ka) return {ok:false,why:passive?'sin handshake todavía':`${M.host} no tiene Endpoint para este peer y ${o.M.host} aún no ha iniciado el túnel: genera tráfico primero desde ${o.M.host} (por ejemplo un ping) o pon PersistentKeepalive allí`};
+  if(!E.wgHs[k]||Q.ka) hsSet(k,o.M,o.W,Q.ep.ip);
+  return {ok:true,N:o.M,W2:o.W,Q}; }
+function wgCount(M,W,P,L,b){ const a=wgPub(W.priv), z=P.pub; for(const [x,y] of [[a,z],[z,a]]){ const c=E.wgTx[x+'>'+y]||(E.wgTx[x+'>'+y]={rx:0,tx:0}); c.tx+=b; c.rx+=b; } }
+// ¿la respuesta de T a src vuelve por N?
+function backVia(T,src,N){ const r=wgRoute(T,src); return !!(r&&r.via&&N.ips.includes(r.via)); }
+function natOn(N,out,src){ return N.nat.some(n=>(!n.j||n.j==='MASQUERADE')&&(!n.out||ifMatch(n.out,out))&&(!n.src||inCidr(src,n.src))); }
+// entrega final desde N (sin más túneles): equipo de su LAN o Internet
+function finalHop(N,dst,src){ const out=ifaceOf(N,dst);
+  if(out){ const T=Object.values(E.M).find(m=>m.ips.includes(dst)&&!m.ctrOf); if(!T) return {ok:false,why:`no hay ningún equipo con la IP ${dst}`};
+    if(src&&!sameNet(src,dst)&&!natOn(N,out,src)&&!backVia(T,src,N)) return {ok:false,why:`${T.host} recibe el paquete, pero su respuesta a ${src} sale por su puerta de enlace (${T.gw||'?'}) y se pierde: falta MASQUERADE en ${N.host} (salida ${out}) o una ruta en ${T.host} hacia esa red vía ${N.ips[N.ips.indexOf(N.ips.find(x=>sameNet(x,dst)))]}`};
+    return {ok:true,T,src}; }
+  if(!isPriv(dst)){ if(!N.inet) return {ok:false,why:`${N.host} no tiene salida a Internet`};
+    if(src&&isPriv(src)&&!N.ips.includes(src)&&!natOn(N,N.iface,src)) return {ok:false,why:`${N.host} reenvía hacia Internet, pero sin MASQUERADE en ${N.iface} la respuesta a ${src} (IP privada) nunca vuelve`};
+    return {ok:true,pub:N.pub,T:byIp(dst)||null,src}; }
+  return {ok:false,why:`${N.host} no tiene ruta hacia ${dst}: la manda a su puerta de enlace y en Internet las IP privadas no se enrutan`}; }
+// N tiene el paquete (origen src) y lo encamina
+function fwdFrom(N,dst,src,hop){ if(hop>8) return {ok:false,why:'bucle de enrutamiento'};
+  if(own(N,dst)) return {ok:true,T:N,src};
+  const rt=wgRoute(N,dst), W=rt&&N.wg[rt.dev];
+  if(W){ if(natOn(N,W.name,src)) src=wgAddr(W);
+    const P=wgPeerFor(W,dst); if(!P) return {ok:false,why:`la ruta lleva ${dst} a ${W.name} de ${N.host}, pero ningún [Peer] tiene ${dst} en AllowedIPs`};
+    const L=wgLink(N,W,P); if(!L.ok) return L;
+    if(wgPeerFor(L.W2,src)!==L.Q) return {ok:false,why:`${L.N.host} descarta lo que llega de ${N.host}: el origen ${src} no está en las AllowedIPs de su [Peer] de ${N.host}`};
+    wgCount(N,W,P,L,148); E.wgHop=true;
+    if(own(L.N,dst)) return {ok:true,T:L.N,src,tun:true};
+    if(L.N.sysctl['net.ipv4.ip_forward']!=='1') return {ok:false,why:`${L.N.host} recibe el paquete por ${L.W2.name} pero no lo reenvía: net.ipv4.ip_forward = 0`};
+    return fwdFrom(L.N,dst,src,hop+1); }
+  if(rt&&rt.via){ const G=Object.values(E.M).find(m=>m!==N&&m.ips.includes(rt.via)&&!m.ctrOf);
+    if(G){ if(G.sysctl['net.ipv4.ip_forward']!=='1') return {ok:false,why:`${G.host} recibe el paquete (es la ruta hacia ${dst}) pero no lo reenvía: net.ipv4.ip_forward = 0`};
+      return fwdFrom(G,dst,src,hop+1); } }
+  return finalHop(N,dst,src); }
+// punto de entrada: null si WireGuard (o una ruta por un equipo del laboratorio) no interviene
+function wgEntry(M,dst){ if(!M.wg) return null; const rt=wgRoute(M,dst); if(!rt) return null;
+  const viaM=rt.via&&!rt.def&&Object.values(E.M).some(m=>m!==M&&m.ips.includes(rt.via));
+  if(!M.wg[rt.dev]&&!viaM) return null;
+  const src=M.wg[rt.dev]?wgAddr(M.wg[rt.dev]):srcFor(M,rt.dev);
+  E.wgHop=false; const d=fwdFrom(M,dst,src,0); d.tun=E.wgHop; if(!d.ok) E.wgWhy=d.why; return d; }
+
+function wgParseConf(t){ const r={iface:{addr:[],dns:[],pre:[],post:[],predown:[],postdown:[]},peers:[],errs:[]}; let sec=null, cur=null;
+  for(const raw of String(t||'').split('\n')){ const l=raw.replace(/#.*/,'').trim(); if(!l) continue;
+    const sm=l.match(/^\[(\w+)\]$/); if(sm){ sec=sm[1].toLowerCase(); if(sec==='peer'){ cur={pub:null,allowed:[],ep:null,ka:0,psk:null}; r.peers.push(cur); } else if(sec!=='interface') r.errs.push(`Line unrecognized: \`${l}'`); continue; }
+    const m=l.match(/^([A-Za-z]+)\s*=\s*(.*)$/); if(!m||!sec){ r.errs.push(`Line unrecognized: \`${l.replace(/\s/g,'')}'`); continue; }
+    const k=m[1].toLowerCase(), v=m[2].trim(), bad=()=>r.errs.push(`Line unrecognized: \`${m[1]}=${v.replace(/\s/g,'')}'`);
+    const list=()=>v.split(',').map(x=>x.trim()).filter(Boolean);
+    if(sec==='interface'){
+      if(k==='address') r.iface.addr.push(...list());
+      else if(k==='privatekey'){ if(WGKEY.test(v)) r.iface.priv=v; else r.errs.push(`Key is not the correct length or format: \`${v}'`); }
+      else if(k==='listenport'){ if(/^\d+$/.test(v)&&+v<65536) r.iface.port=+v; else r.errs.push(`Listen port is neither a valid port number nor a service name: \`${v}'`); }
+      else if(k==='dns') r.iface.dns.push(...list()); else if(k==='mtu') r.iface.mtu=+v; else if(k==='table') r.iface.table=v;
+      else if(k==='preup') r.iface.pre.push(v); else if(k==='postup') r.iface.post.push(v); else if(k==='predown') r.iface.predown.push(v); else if(k==='postdown') r.iface.postdown.push(v);
+      else if(k==='saveconfig'||k==='fwmark') ; else bad(); }
+    else { if(k==='publickey'){ if(WGKEY.test(v)) cur.pub=v; else r.errs.push(`Key is not the correct length or format: \`${v}'`); }
+      else if(k==='allowedips') for(const x of list()){ if(x.includes(':')){ cur.allowed.push(x); continue; } const mm=x.match(/^(\d+\.\d+\.\d+\.\d+)(?:\/(\d+))?$/);
+          if(!mm||!validIp(mm[1])||+(mm[2]??32)>32){ r.errs.push(`Unable to parse IP address: \`${x}'`); continue; } cur.allowed.push(cidrNet(mm[1]+'/'+(mm[2]??32))); }
+      else if(k==='endpoint'){ const em=v.match(/^(.+):(\d+)$/); if(em) cur.ep={host:em[1],port:+em[2]}; else r.errs.push(`Unable to parse endpoint: \`${v}'`); }
+      else if(k==='persistentkeepalive') cur.ka=v==='off'?0:+v; else if(k==='presharedkey') cur.psk=v; else bad(); } }
+  return r; }
+async function hook(M,cmd,name){ say(`[#] ${cmd.replace(/%i/g,name)}`); return runLine(sess(M,'root',{cwd:'/'}),cmd.replace(/%i/g,name),''); }
+// wg-quick up: devuelve true/false (la salida va con say)
+async function wgUp(M,arg){ const path=arg.includes('/')?arg:`/etc/wireguard/${arg}.conf`, name=basename(path).replace(/\.conf$/,'');
+  if(M.wg[name]) die(`wg-quick: \`${name}' already exists`);
+  const FL=loc(sess(M,'root',{cwd:'/'}),path); if(!isFile(FL.M,FL.p)) die(`wg-quick: \`${path}' does not exist`);
+  if(modeOf(FL.M,FL.p)&0o007) say(`Warning: \`${path}' is world accessible`,'e');
+  const c=wgParseConf(FL.M.f[FL.p]), I=c.iface;
+  for(const h of I.pre) if(await hook(M,h,name)) return false;
+  say(`[#] ip link add ${name} type wireguard`);
+  if(M.noNetAdmin){ say('RTNETLINK answers: Operation not permitted\nUnable to access interface: Protocol not supported','e'); say(`[#] ip link delete dev ${name}`); say(`Cannot find device "${name}"`,'e'); return false; }
+  say(`[#] wg setconf ${name} /dev/fd/63`);
+  for(const P of c.peers){ if(P.ep){ const r=resolveName(M,P.ep.host); if(!r||r.web) c.errs.push(`Name or service not known: \`${P.ep.host}:${P.ep.port}'`); else P.ep.ip=r.ip; } if(!P.pub) c.errs.push('A peer is missing a public key'); }
+  const fail=m=>{ if(m) say(m,'e'); say(`[#] ip link delete dev ${name}`); return false; };
+  if(c.errs.length){ c.errs.forEach(e=>say(e,'e')); return fail('Configuration parsing error'); }
+  const port=I.port||(40000+hash(name+M.name+(I.priv||''))%20000);
+  if(Object.values(M.wg).some(w=>w.port===port)||Object.values(M.ctr||{}).some(x=>x.running&&x.ports.some(p=>p.proto==='udp'&&p.host===port))) return fail('Unable to modify interface: Address already in use');
+  // una misma red en dos peers: se la queda el último (como wg)
+  c.peers.forEach((P,i)=>P.allowed.forEach(a=>c.peers.slice(0,i).forEach(Q=>Q.allowed=Q.allowed.filter(x=>x!==a))));
+  const W={name,priv:I.priv||null,port,addr:[],peers:c.peers,full:false,dns:I.dns,mtu:I.mtu||1420,conf:path,post:I.postdown,predown:I.predown};
+  for(const a of I.addr){ if(a.includes(':')){ say(`[#] ip -6 address add ${a} dev ${name}`); continue; }
+    const mm=a.match(/^(\d+\.\d+\.\d+\.\d+)(?:\/(\d+))?$/); if(!mm||!validIp(mm[1])||+(mm[2]??32)>32) return fail(`Error: any valid prefix is expected rather than "${a}".`);
+    const cid=mm[1]+'/'+(mm[2]??32); say(`[#] ip -4 address add ${cid} dev ${name}`); W.addr.push(cid); }
+  M.wg[name]=W;
+  for(const a of W.addr) if(plen(a)<32) M.routes.push({net:cidrNet(a),dev:name,src:a.split('/')[0],kernel:true,wg:name});
+  say(`[#] ip link set mtu ${W.mtu} up dev ${name}`);
+  const abort=m=>{ M.routes=M.routes.filter(r=>r.wg!==name); delete M.wg[name]; return fail(m); };
+  if(W.dns.length){ say(`[#] resolvconf -a ${name} -m 0 -x`); if(!M.pkgs.has('openresolv')&&!M.pkgs.has('resolvconf')) return abort('/usr/bin/wg-quick: line 32: resolvconf: command not found'); }
+  if((I.table||'auto')!=='off'){ const all=[...new Set(W.peers.flatMap(P=>P.allowed).filter(a=>!a.includes(':')))].sort((x,y)=>plen(y)-plen(x));
+    for(const a of all){ if(plen(a)===0){ W.full=true; say(`[#] wg set ${name} fwmark 51820\n[#] ip -4 route add 0.0.0.0/0 dev ${name} table 51820\n[#] ip -4 rule add not fwmark 51820 table 51820\n[#] ip -4 rule add table main suppress_prefixlength 0\n[#] sysctl -q net.ipv4.conf.all.src_valid_mark=1\n[#] nft -f /dev/fd/63`); continue; }
+      const r=wgRoute(M,a.split('/')[0]); if(r&&r.dev===name&&plen(r.net)<=plen(a)) continue;
+      say(`[#] ip -4 route add ${a} dev ${name}`); M.routes.push({net:a,dev:name,link:true,wg:name}); } }
+  for(const h of I.post) if(await hook(M,h,name)){ await wgDown(M,name,true); return false; }
+  return true; }
+async function wgDown(M,name,quiet){ const W=M.wg[name]; if(!W) die(`wg-quick: \`${name}' is not a WireGuard interface`);
+  const FL=loc(sess(M,'root',{cwd:'/'}),W.conf); const c=isFile(FL.M,FL.p)?wgParseConf(FL.M.f[FL.p]).iface:{predown:W.predown,postdown:W.post};
+  for(const h of c.predown) await hook(M,h,name);
+  if(W.full) say('[#] ip -4 rule delete table 51820\n[#] ip -4 rule delete table main suppress_prefixlength 0');
+  say(`[#] ip link delete dev ${name}`); if(W.dns.length) say(`[#] resolvconf -d ${name} -f`); if(W.full) say('[#] nft -f /dev/fd/63');
+  delete M.wg[name]; M.routes=M.routes.filter(r=>r.wg!==name);
+  for(const h of c.postdown) await hook(M,h,name); return true; }
+C['wg-quick']=async(s,a)=>{ const [op,arg]=a; if(!op||!arg||!['up','down','strip','save'].includes(op)) die('Usage: wg-quick [ up | down | save | strip ] [ CONFIG_FILE | INTERFACE ]');
+  if(s.user!=='root') die(`wg-quick must be run as root. (En el laboratorio, escribe: sudo wg-quick ${op} ${arg})`);
+  if(op==='strip'){ const p=arg.includes('/')?arg:`/etc/wireguard/${arg}.conf`; if(!isFile(s.M,p)) die(`wg-quick: \`${p}' does not exist`); say(s.M.f[p].split('\n').filter(l=>!/^\s*(Address|DNS|MTU|Table|PreUp|PostUp|PreDown|PostDown|SaveConfig)\s*=/i.test(l)).join('\n').replace(/\n+$/,'')); return; }
+  if(op==='save') die('wg-quick: en el laboratorio no se usa save (SaveConfig): edita el fichero .conf');
+  const nm=basename(arg).replace(/\.conf$/,'');
+  if(op==='up') return (await wgUp(s.M,arg))?0:1;
+  if(s.M.wg[nm]&&s.M.wg[nm].svc) s.M.wg[nm].svc=false;
+  return (await wgDown(s.M,nm))?0:1; };
+C['wg-quick'].pkg='wireguard-tools';
+function agoTxt(t){ const x=Math.max(1,Math.round((Date.now()-t)/1000)); return x<60?`${x} second${x>1?'s':''} ago`:`${Math.floor(x/60)} minute${x>=120?'s':''}, ${x%60} second${x%60!==1?'s':''} ago`; }
+const bytes=n=>n<1024?`${n} B`:`${(n/1024).toFixed(2)} KiB`;
+function wgShow(M,W,o={}){ const L=[`interface: ${W.name}`]; if(W.priv){ L.push(`  public key: ${wgPub(W.priv)}`,'  private key: (hidden)'); } L.push(`  listening port: ${W.port}`);
+  if(W.full) L.push('  fwmark: 0xca6c');
+  const mine=wgPub(W.priv);
+  for(const P of W.peers){ L.push('',`peer: ${P.pub}`); if(P.psk) L.push('  preshared key: (hidden)');
+    let lk=W.priv?wgLink(M,W,P,true):{ok:false}; const h=E.wgHs[pairKey(mine,P.pub)];
+    const ep=P.ep?`${P.ep.ip||P.ep.host}:${P.ep.port}`:h&&lk.ok?h.ep[P.pub]:null; if(ep) L.push(`  endpoint: ${ep}`);
+    L.push(`  allowed ips: ${P.allowed.length?P.allowed.join(', '):'(none)'}`);
+    if(lk.ok&&h){ L.push(`  latest handshake: ${agoTxt(h.t)}`); const c=E.wgTx[mine+'>'+P.pub]||{rx:0,tx:0}; const k=P.ka?2:1; L.push(`  transfer: ${bytes(c.rx+92*k)} received, ${bytes(c.tx+148*k)} sent`); }
+    if(P.ka) L.push(`  persistent keepalive: every ${P.ka} seconds`); }
+  return L.join('\n'); }
+C.wg=async(s,a,stdin)=>{ const op=a[0]||'show', M=s.M;
+  if(op==='genkey'||op==='genpsk'){ say(wgGen()); return; }
+  if(op==='pubkey'){ const k=(stdin||'').trim(); if(!WGKEY.test(k)) die('wg: Key is not the correct length or format'); say(wgPub(k)); return; }
+  if(op==='--help'||op==='help') { say('Usage: wg <cmd> [<args>]\n\nAvailable subcommands:\n  show: Shows the current configuration and device information\n  showconf: Shows the current configuration of a given WireGuard interface, for use with `setconf\'\n  set: Change the current configuration, add peers, remove peers, or change peers\n  genkey: Generates a new private key and writes it to stdout\n  pubkey: Reads a private key from stdin and writes a public key to stdout'); return; }
+  if(s.user!=='root') die('Unable to access interface: Operation not permitted');
+  if(op==='show'){ const n=a[1]; const Ws=n&&n!=='all'&&n!=='interfaces'?[M.wg[n]]:Object.values(M.wg);
+    if(n==='interfaces'){ say(Object.keys(M.wg).join(' ')); return; }
+    if(n&&n!=='all'&&!M.wg[n]) die(`Unable to access interface: No such device`);
+    if(a[2]==='latest-handshakes'){ const W=Ws[0]; W.peers.forEach(P=>{ const h=E.wgHs[pairKey(wgPub(W.priv),P.pub)]; say(`${P.pub}\t${h&&wgLink(M,W,P,true).ok?Math.floor(h.t/1000):0}`); }); return; }
+    if(a[2]==='allowed-ips'){ Ws[0].peers.forEach(P=>say(`${P.pub}\t${P.allowed.join(' ')}`)); return; }
+    if(a[2]==='public-key'){ say(wgPub(Ws[0].priv)||'(none)'); return; }
+    say(Ws.map(W=>wgShow(M,W)).join('\n\n')); return; }
+  if(op==='showconf'){ const W=M.wg[a[1]]; if(!W) die('Unable to access interface: No such device'); say(`[Interface]\nListenPort = ${W.port}${W.priv?'\nPrivateKey = '+W.priv:''}`); W.peers.forEach(P=>say(`\n[Peer]\nPublicKey = ${P.pub}\nAllowedIPs = ${P.allowed.join(', ')}${P.ep?`\nEndpoint = ${P.ep.ip||P.ep.host}:${P.ep.port}`:''}${P.ka?`\nPersistentKeepalive = ${P.ka}`:''}`)); return; }
+  if(op==='set'){ const W=M.wg[a[1]]; if(!W) die('Unable to modify interface: No such device');
+    for(let i=2;i<a.length;i++){ const x=a[i];
+      if(x==='private-key'){ const L=loc(s,a[++i]); const k=readF(L,a[i]).trim(); if(!WGKEY.test(k)) die('Key is not the correct length or format'); W.priv=k; }
+      else if(x==='listen-port') W.port=+a[++i];
+      else if(x==='fwmark') i++;
+      else if(x==='peer'){ const pk=a[++i]; if(!WGKEY.test(pk)) die(`Key is not the correct length or format: \`${pk}'`); let P=W.peers.find(p=>p.pub===pk);
+        if(a[i+1]==='remove'){ W.peers=W.peers.filter(p=>p!==P); i++; continue; }
+        if(!P){ P={pub:pk,allowed:[],ep:null,ka:0}; W.peers.push(P); }
+        for(;i+1<a.length&&a[i+1]!=='peer';){ const kk=a[++i], v=a[++i];
+          if(kk==='allowed-ips') P.allowed=v.split(',').map(y=>cidrNet(y.includes('/')?y:y+'/32'));
+          else if(kk==='endpoint'){ const em=v.match(/^(.+):(\d+)$/); const r=em&&resolveName(M,em[1]); if(!r) die(`Name or service not known: \`${v}'`); P.ep={host:em[1],port:+em[2],ip:r.ip}; }
+          else if(kk==='persistent-keepalive') P.ka=+v; else die(`Invalid argument: ${kk}`); } }
+      else die(`Invalid argument: ${x}`); }
+    return; }
+  die(`Invalid subcommand: \`${op}'`); };
+C.wg.pkg='wireguard-tools';
+C.umask=(s,a)=>{ if(!a[0]){ say(('0000'+(s.umask??0o022).toString(8)).slice(-4)); return; } if(!/^[0-7]{3,4}$/.test(a[0])) die(`bash: umask: ${a[0]}: octal number out of range`); s.umask=parseInt(a[0],8); };
+
+/* systemd: wg-quick@IF y docker */
+async function capRun(fn){ const buf=[], prev=E.cap, pa=E.capAll; E.cap=buf; E.capAll=true; let ok=false;
+  try{ ok=await fn(); }catch(e){ if(!(e instanceof Fail)) throw e; if(e.message) buf.push(e.message+'\n'); ok=false; } finally{ E.cap=prev; E.capAll=pa; }
+  return {ok,txt:buf.join('')}; }
+async function svcStart(M,name){ const u='wg-quick@'+name; let r;
+  if(M.wg[name]) r={ok:false,txt:`wg-quick: \`${name}' already exists\n`}; else r=await capRun(()=>wgUp(M,name));
+  if(r.ok) M.wg[name].svc=true; (M.wgLog||(M.wgLog={}))[name]={ok:r.ok,txt:r.txt,t:Date.now(),pid:E.pid++}; return r.ok; }
+async function wgSvc(s,op,unit,now){ const M=s.M, name=unit.replace(/^wg-quick@/,'').replace(/\.service$/,''), u='wg-quick@'+name;
+  if(!M.pkgs.has('wireguard-tools')) die(op==='status'?`Unit ${u}.service could not be found.`:`Failed to ${op} unit: Unit file ${u}.service does not exist.`);
+  const W=M.wg[name], lg=(M.wgLog||{})[name];
+  if(op==='status'){ const act=W&&W.svc?'active (exited)':lg&&!lg.ok?'failed (Result: exit-code)':'inactive (dead)';
+    say(`${W&&W.svc?'●':lg&&!lg.ok?'×':'○'} ${u}.service - WireGuard via wg-quick(8) for ${name}\n     Loaded: loaded (/lib/systemd/system/wg-quick@.service; ${M.enabled.has(u)?'enabled':'disabled'}; vendor preset: enabled)\n     Active: ${act}${lg?' since Thu 2026-11-19 09:41:07 UTC':''}\n       Docs: man:wg-quick(8)\n             man:wg(8)\n             https://www.wireguard.com/`,act.startsWith('failed')?'e':'');
+    if(lg){ say(`    Process: ${lg.pid} ExecStart=/usr/bin/wg-quick up ${name} (code=exited, status=${lg.ok?'0/SUCCESS':'1/FAILURE'})`); lg.txt.replace(/\n$/,'').split('\n').forEach(l=>say(`Nov 19 09:41:07 ${M.host} wg-quick[${lg.pid}]: ${l}`)); }
+    return act.startsWith('active')?0:3; }
+  if(op==='is-enabled'){ say(M.enabled.has(u)?'enabled':'disabled'); return M.enabled.has(u)?0:1; }
+  if(op==='is-active'){ say(W&&W.svc?'active':lg&&!lg.ok?'failed':'inactive'); return W&&W.svc?0:3; }
+  needRoot(s,`Failed to ${op} ${u}.service: Access denied\nSee system logs and 'systemctl status ${u}.service' for details.`);
+  const job=()=>die(`Job for ${u}.service failed because the control process exited with error code.\nSee "systemctl status ${u}.service" and "journalctl -xeu ${u}.service" for details.`);
+  if(op==='enable'||op==='disable'){ if(op==='enable'){ if(!M.enabled.has(u)) say(`Created symlink /etc/systemd/system/multi-user.target.wants/${u}.service → /lib/systemd/system/wg-quick@.service.`); M.enabled.add(u); }
+      else { if(M.enabled.has(u)) say(`Removed /etc/systemd/system/multi-user.target.wants/${u}.service.`); M.enabled.delete(u); }
+    if(now) return wgSvc(s,op==='enable'?'start':'stop',u); return; }
+  if(op==='stop'){ if(W&&W.svc) await capRun(()=>wgDown(M,name)); return; }
+  if(op==='start'){ if(W&&W.svc) return; if(!(await svcStart(M,name))) job(); return; }
+  if(op==='restart'||op==='reload'){ if(W&&W.svc) await capRun(()=>wgDown(M,name)); if(!(await svcStart(M,name))) job(); return; }
+  die(`systemctl: en el laboratorio: start | stop | restart | status | enable [--now] | disable`); }
+C.journalctl=(s,a)=>{ const i=a.findIndex(x=>/^-\w*u$/.test(x)||x==='--unit'); const u=(i>=0?a[i+1]:'')||''; const name=u.replace(/^wg-quick@/,'').replace(/\.service$/,'');
+  if(!/^wg-quick@/.test(u)){ say('-- No entries --'); return; } const lg=(s.M.wgLog||{})[name]; if(!lg){ say('-- No entries --'); return; }
+  say(`Nov 19 09:41:07 ${s.M.host} systemd[1]: Starting WireGuard via wg-quick(8) for ${name}...`); lg.txt.replace(/\n$/,'').split('\n').forEach(l=>say(`Nov 19 09:41:07 ${s.M.host} wg-quick[${lg.pid}]: ${l}`));
+  say(lg.ok?`Nov 19 09:41:07 ${s.M.host} systemd[1]: Finished WireGuard via wg-quick(8) for ${name}.`:`Nov 19 09:41:07 ${s.M.host} systemd[1]: wg-quick@${name}.service: Main process exited, code=exited, status=1/FAILURE\nNov 19 09:41:07 ${s.M.host} systemd[1]: Failed to start WireGuard via wg-quick(8) for ${name}.`,lg.ok?'':'e'); };
+
+/* reinicio: se pierde todo lo que no sea persistente */
+async function bootMachine(M){ for(const n of Object.keys(M.wg)){ delete M.wg[n]; } M.routes=M.routes.filter(r=>!r.wg&&!r.user); M.nat=[]; M.fwd=[]; M.wgLog={};
+  M.sysctl['net.ipv4.ip_forward']='0'; for(const f of ['/etc/sysctl.conf',...Object.keys(M.f).filter(f=>/^\/etc\/sysctl\.d\/.+\.conf$/.test(f)).sort()]) for(const l of (M.f[f]||'').split('\n')){ const m=l.replace(/#.*/,'').match(/^\s*([\w.]+)\s*=\s*(\S+)/); if(m) M.sysctl[m[1]]=m[2]; }
+  E.procs=E.procs.filter(p=>p.M!==M);
+  for(const c of Object.values(M.ctr||{})){ const was=c.running; c.running=false; const cm=E.M[c.mach]; if(cm){ cm.wg={}; cm.routes=cm.routes.filter(r=>!r.wg); cm.nat=[]; }
+    if(c.restart==='always'||(c.restart==='unless-stopped'&&!c.stopped)||(c.restart==='on-failure'&&false)) await ctrStart(M,c,true); else if(was) c.stopped=true; }
+  for(const u of M.enabled) if(u.startsWith('wg-quick@')) await svcStart(M,u.slice(9)); }
+C.reboot=async(s,a)=>{ needRoot(s,'Failed to set wall message, ignoring: Interactive authentication required.\nFailed to reboot system via logind: Interactive authentication required.\nFailed to open initctl fifo: Permission denied\nFailed to talk to init daemon.');
+  const M=s.M; if(M===E.M.pc) die('(Simulador) No reinicies tu PC: el laboratorio se perdería. Reinicia los equipos remotos.');
+  if(M.ctrOf) die('System has not been booted with systemd as init system (PID 1). Can\'t operate.');
+  const i=E.stack.findIndex(x=>x.M===M); if(i>0){ const lbl=E.stack[i].label||M.host; E.stack.length=i; E.tuns=E.tuns.filter(t=>t.on!==M&&t.srv!==M); E.out.push({s:`Connection to ${lbl} closed by remote host.\nConnection to ${lbl} closed.\n`,c:''}); }
+  await bootMachine(M); (E.flags.reboot||(E.flags.reboot={}))[M.name]=E.seen.length;
+  E.out.push({s:`(Simulador) ${M.host} se ha reiniciado (unos 40 s en la realidad). Vuelve a entrar con ssh para comprobar qué ha arrancado solo.\n`,c:'m'}); };
+C.shutdown=(s,a)=>{ if(a.includes('-r')) return C.reboot(s,a); die('(Simulador) en el laboratorio solo se permite reiniciar: sudo reboot'); };
+
+/* ═══ Docker (imagen lscr.io/linuxserver/wireguard) ═══ */
+const unq=v=>v==null?v:String(v).trim().replace(/^(["'])(.*)\1$/,'$2');
+function yparse(t){ const root={}; const st=[{ind:-1,ctr:()=>root,set:()=>{}}]; let n=0;
+  for(const raw of String(t).split('\n')){ n++; if(/^\s*(#.*)?$/.test(raw)) continue;
+    if(raw.includes('\t')) throw new Fail(`yaml: line ${n}: found character that cannot start any token`);
+    const ind=raw.search(/\S/), l=raw.trim().replace(/\s+#.*$/,'');
+    for(;;){ const top=st[st.length-1]; if(st.length<2) break; if(l.startsWith('-')&&ind===top.ind&&(top.ctr()==null||Array.isArray(top.ctr()))) break; if(ind<=top.ind) st.pop(); else break; }
+    const f=st[st.length-1];
+    if(/^-(\s|$)/.test(l)){ let arr=f.ctr(); if(!Array.isArray(arr)){ if(arr!=null) throw new Fail(`yaml: line ${n}: did not find expected key`); arr=[]; f.set(arr); } arr.push(unq(l.replace(/^-\s*/,''))); continue; }
+    const m=l.match(/^([^:]+?):(?:\s+(.*))?$/); if(!m) throw new Fail(`yaml: line ${n}: could not find expected ':'`);
+    let o=f.ctr(); if(o==null){ o={}; f.set(o); } if(Array.isArray(o)) throw new Fail(`yaml: line ${n}: did not find expected '-' indicator`);
+    const k=unq(m[1]); if(m[2]!=null&&m[2]!==''){ o[k]=unq(m[2]); } else { o[k]=null; st.push({ind,ctr:()=>o[k],set:v=>{ o[k]=v; }}); } }
+  return root; }
+const kv=x=>x==null?{}:Array.isArray(x)?Object.fromEntries(x.map(y=>{ const i=String(y).indexOf('='); return i<0?[y,'']:[y.slice(0,i),y.slice(i+1)]; })):Object.fromEntries(Object.entries(x).map(([k,v])=>[k,v==null?'':String(v)]));
+function portSpec(p){ const m=String(p).match(/^(?:([\d.]+):)?(\d+):(\d+)(?:\/(udp|tcp))?$/); if(!m) throw new Fail(`invalid port specification: "${p}"`); return {host:+m[2],ctr:+m[3],proto:m[4]||'tcp'}; }
+function volSpec(s,v,base){ const [h,c]=String(v).split(':'); const hp=h.startsWith('~')?s.home+h.slice(1):h.startsWith('/')?h:norm(base,h); return {host:hp,ctr:c}; }
+const IMG=/^(lscr\.io\/)?linuxserver\/wireguard(:[\w.-]+)?$/;
+function cw(M,p,t,mode){ const L=loc(sess(M,'root',{cwd:'/'}),p); mkdirp(L.M,dirname(L.p)); wr(L.M,L.p,t,mode); }
+const cr=(M,p)=>{ const L=loc(sess(M,'root',{cwd:'/'}),p); return L.M.f[L.p]; };
+const QR=`  ██▀▀▀▀▀██ ▄▀▄▀█ ██▀▀▀▀▀██\n  ██ ███ ██ █▀▄ ▀ ██ ███ ██\n  ██▄▄▄▄▄██ ▄ █ █ ██▄▄▄▄▄██\n  ▄▄ ▀▄▄▄▄▀█▀▄▀▄▄▀▄▄ ▀▄▄▄\n  ██▀▀▀▀▀██ ▀▄█▄▀ ▄█▀▀█▄▀█\n  ██▄▄▄▄▄██ █▀ ▄▀█▄ ▀▄▄▀█`;
+// arranque del contenedor: genera configuración (si cambió el entorno) y levanta wg0 dentro
+async function lsio(H,c,cm){ const log=[], env=c.env, L=s=>log.push(s);
+  L('[migrations] started\n[migrations] no migrations found\n───────────────────────────────────────\n      ██╗     ███████╗██╗ ██████╗\n      ██║     ██╔════╝██║██╔═══██╗\n      ██║     ███████╗██║██║   ██║\n      ██║     ╚════██║██║██║   ██║\n      ███████╗███████║██║╚██████╔╝\n      ╚══════╝╚══════╝╚═╝ ╚═════╝\n   Brought to you by linuxserver.io\n───────────────────────────────────────\nUser UID:    '+(env.PUID||'911')+'\nUser GID:    '+(env.PGID||'911')+'\n───────────────────────────────────────');
+  if(!env.PEERS){ L('**** Client mode selected. ****'); if(!cr(cm,'/config/wg_confs/wg0.conf')){ L('**** No client conf found. Provide your own client conf as "/config/wg_confs/wg0.conf" and restart the container. ****\n[ls.io-init] done.'); return log.join('\n'); } }
+  else { const url=env.SERVERURL&&env.SERVERURL!=='auto'?env.SERVERURL:H.pub, port=env.SERVERPORT||'51820', sub=(env.INTERNAL_SUBNET||'10.13.13.0').replace(/\.\d+(\/\d+)?$/,''), allowed=env.ALLOWEDIPS||'0.0.0.0/0, ::/0', dns=env.PEERDNS&&env.PEERDNS!=='auto'?env.PEERDNS:`${sub}.1`;
+    const peers=/^\d+$/.test(env.PEERS)?Array.from({length:+env.PEERS},(_,i)=>'peer'+(i+1)):env.PEERS.split(',').map(x=>x.trim()).filter(Boolean).map(x=>/^[a-zA-Z0-9]+$/.test(x)?'peer_'+x:null);
+    if(peers.includes(null)){ L('**** PEERS var contains non-alphanumeric peer names: only letters and numbers are allowed ****'); return log.join('\n'); }
+    L(`**** Server mode is selected ****\n**** External server address is set to ${url} ****\n**** External server port is set to ${port}. Make sure that port is properly forwarded to port 51820 inside this container ****\n**** Internal subnet is set to ${sub}.0 ****\n**** AllowedIPs for peers ${allowed} ****`);
+    L(env.PEERDNS&&env.PEERDNS!=='auto'?`**** Peer DNS servers will be set to ${dns} ****`:`**** PEERDNS var is either not set or is set to "auto", setting peer DNS to ${sub}.1 to use wireguard docker host's DNS. ****`);
+    const sig=JSON.stringify({url,port,sub,allowed,dns,peers});
+    if(cr(cm,'/config/.donoteditthisfile')!==sig){
+      L(cr(cm,'/config/wg_confs/wg0.conf')?`**** Server related environment variables changed, regenerating 1 server and ${peers.length} peer/client confs ****`:`**** No wg0.conf found (maybe an initial install), generating 1 server and ${peers.length} peer/client confs ****`);
+      const key=(p,f)=>{ let k=(cr(cm,p)||'').trim(); if(!WGKEY.test(k)){ k=f(); cw(cm,p,k+'\n',0o600); } return k; };
+      const spriv=key('/config/server/privatekey-server',wgGen); cw(cm,'/config/server/publickey-server',wgPub(spriv)+'\n',0o644);
+      let srv=`[Interface]\nAddress = ${sub}.1\nListenPort = 51820\nPrivateKey = ${spriv}\nPostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -j ACCEPT; iptables -t nat -A POSTROUTING -o eth+ -j MASQUERADE\nPostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT; iptables -t nat -D POSTROUTING -o eth+ -j MASQUERADE\n`;
+      peers.forEach((p,i)=>{ const d=`/config/${p}`, ppriv=key(`${d}/privatekey-${p}`,wgGen), psk=key(`${d}/presharedkey-${p}`,wgGen); cw(cm,`${d}/publickey-${p}`,wgPub(ppriv)+'\n',0o644);
+        cw(cm,`${d}/${p}.conf`,`[Interface]\nAddress = ${sub}.${i+2}\nPrivateKey = ${ppriv}\nListenPort = 51820\nDNS = ${dns}\n\n[Peer]\nPublicKey = ${wgPub(spriv)}\nPresharedKey = ${psk}\nEndpoint = ${url}:${port}\nAllowedIPs = ${allowed}\n`,0o600);
+        cw(cm,`${d}/${p}.png`,'\x89PNG (código QR de la configuración)\n',0o644);
+        srv+=`\n[Peer]\n# ${p}\nPublicKey = ${wgPub(ppriv)}\nPresharedKey = ${psk}\nAllowedIPs = ${sub}.${i+2}/32\n`;
+        L(`PEER ${p.replace(/^peer_?/,'')} QR code (conf file is saved under /config/${p}):\n${QR}`); });
+      cw(cm,'/config/wg_confs/wg0.conf',srv,0o600); cw(cm,'/config/.donoteditthisfile',sig,0o600); }
+    else L('**** No changes to parameters. Existing configs are used. ****'); }
+  L('[custom-init] No custom files found, skipping...\n**** Found WG conf /config/wg_confs/wg0.conf, adding to list ****\n**** Activating tunnel /config/wg_confs/wg0.conf ****');
+  const r=await capRun(()=>wgUp(cm,'/config/wg_confs/wg0.conf')); L(r.txt.replace(/\n$/,''));
+  L(r.ok?'**** All tunnels are now active ****\n[ls.io-init] done.':'**** Tunnel /config/wg_confs/wg0.conf failed, will stop all others! ****\n**** All tunnels are now down. Please fix the tunnel config /config/wg_confs/wg0.conf and restart the container ****\n[ls.io-init] done.');
+  return log.join('\n'); }
+async function ctrStart(H,c,quiet){ for(const o of Object.values(H.ctr)) if(o!==c&&o.running) for(const p of c.ports) if(o.ports.some(q=>q.host===p.host&&q.proto===p.proto)) die(`Error response from daemon: driver failed programming external connectivity on endpoint ${c.name} (${c.id.slice(0,64)}): Bind for 0.0.0.0:${p.host} failed: port is already allocated`);
+  for(const p of c.ports) if(p.proto==='udp'&&Object.values(H.wg).some(w=>w.port===p.host)) die(`Error response from daemon: driver failed programming external connectivity on endpoint ${c.name}: Error starting userland proxy: listen udp4 0.0.0.0:${p.host}: bind: address already in use`);
+  let cm=E.M[c.mach]; if(!cm){ cm=machine(c.mach,{host:c.id.slice(0,12),ips:[c.ip],inet:true,sshd:false,os:'Alpine Linux v3.20',users:{root:{home:'/root'}},pkgs:['wireguard-tools','iptables','curl']}); }
+  cm.pub=H.pub; cm.ctrOf={H,c}; cm.sysctl['net.ipv4.ip_forward']='1'; cm.noNetAdmin=!c.caps.includes('NET_ADMIN')&&!c.priv; cm.udpFwd={}; c.ports.filter(p=>p.proto==='udp').forEach(p=>cm.udpFwd[p.host]=p.ctr);
+  cm.mounts={}; c.vols.forEach(v=>{ mkdirp(H,v.host); cm.mounts[v.ctr]={M:H,rp:v.host,user:'root',label:v.host}; }); mkdirp(cm,'/config');
+  c.running=true; c.stopped=false; c.t=Date.now(); c.log=(c.log?c.log+'\n':'')+await lsio(H,c,cm); }
+async function ctrStop(H,c){ const cm=E.M[c.mach]; if(cm&&cm.wg.wg0) await capRun(()=>wgDown(cm,'wg0')); if(cm){ cm.wg={}; cm.nat=[]; } c.running=false; }
+function newCtr(H,o){ const id=[...Array(64)].map(()=> '0123456789abcdef'[Math.floor(Math.random()*16)]).join(''); const n=Object.keys(H.ctr).length;
+  return {...o,id,mach:'ctr-'+o.name,ip:`172.${o.net?18:17}.0.${2+n}`,running:false,log:''}; }
+function ctrSpecCompose(s,svc,def,base,proj){ if(!def||typeof def!=='object') throw new Fail(`service "${svc}" has neither an image nor a build context specified: invalid compose project`);
+  if(!def.image) throw new Fail(`service "${svc}" has neither an image nor a build context specified: invalid compose project`);
+  const arr=x=>x==null?[]:Array.isArray(x)?x:typeof x==='object'?Object.entries(x).map(([k,v])=>`${k}=${v}`):[x];
+  return {name:def.container_name||`${proj}-${svc}-1`,svc,image:def.image,caps:arr(def.cap_add).map(String),priv:String(def.privileged)==='true',env:kv(def.environment),ports:arr(def.ports).map(portSpec),vols:arr(def.volumes).map(v=>volSpec(s,v,base)),restart:def.restart||'no',net:true,proj}; }
+const CF=['compose.yaml','compose.yml','docker-compose.yaml','docker-compose.yml'];
+async function compose(s,a){ const H=s.M; let i=0, file=null; for(;i<a.length&&a[i].startsWith('-');i++){ if(a[i]==='-f'||a[i]==='--file') file=a[++i]; else if(a[i].startsWith('-f')) file=a[i].slice(2); }
+  const op=a[i], rest=a.slice(i+1);
+  if(!op) die('Usage:  docker compose [OPTIONS] COMMAND\n\nCommands:\n  up    Create and start containers\n  down  Stop and remove containers, networks\n  ps    List containers\n  logs  View output from containers\n  restart / stop / start');
+  if(op==='version'){ say('Docker Compose version v2.27.1'); return; }
+  const fp=file?norm(s.cwd,tilde(s,file)):CF.map(f=>s.cwd+'/'+f).find(f=>isFile(H,f));
+  if(!fp||!isFile(H,fp)) die(file?`open ${fp}: no such file or directory`:'no configuration file provided: not found');
+  const base=dirname(fp), proj=basename(base).toLowerCase().replace(/[^a-z0-9_-]/g,''); const y=yparse(readF(loc(s,fp),fp));
+  if(!y.services||typeof y.services!=='object') die('no service selected');
+  const specs=Object.entries(y.services).map(([k,v])=>ctrSpecCompose(s,k,v,base,proj));
+  const mine=()=>Object.values(H.ctr).filter(c=>c.proj===proj);
+  if(op==='up'){ const out=[];
+    for(const sp of specs){ if(!IMG.test(sp.image)) die(`(Simulador) En el laboratorio solo está disponible la imagen lscr.io/linuxserver/wireguard (has puesto ${sp.image}).`);
+      if(!H.images.has(sp.image.replace(/:latest$/,''))){ say(`[+] Pulling 9/9\n ✔ ${sp.svc} Pulled                                             6.4s`); H.images.add(sp.image.replace(/:latest$/,'')); }
+      const old=H.ctr[sp.name]; const same=old&&JSON.stringify({...old,id:0,mach:0,ip:0,running:0,log:0,t:0,stopped:0})===JSON.stringify({...newCtr(H,sp),...{id:0,mach:0,ip:0,running:0,log:0,t:0,stopped:0}});
+      if(old&&old.running&&same){ out.push(` ✔ Container ${sp.name}  Running`); continue; }
+      if(old){ if(old.running) await ctrStop(H,old); if(!same){ delete H.ctr[sp.name]; } }
+      const c=same?old:(H.ctr[sp.name]=newCtr(H,sp)); await ctrStart(H,c); out.push(` ✔ Container ${sp.name}  ${old?(same?'Started':'Recreated'):'Started'}`); }
+    say(`[+] Running ${out.length+1}/${out.length+1}\n ✔ Network ${proj}_default  ${mine().length?'Created':'Created'}\n${out.join('\n')}`);
+    if(!a.includes('-d')&&!a.includes('--detach')) say('(Simulador) Sin -d, docker compose se queda en primer plano mostrando los logs y Ctrl+C para el contenedor. Aquí sigue en marcha, pero en la realidad usa docker compose up -d.','m');
+    return; }
+  if(op==='down'){ const L=mine(); for(const c of L){ if(c.running) await ctrStop(H,c); delete H.ctr[c.name]; delete E.M[c.mach]; } say(`[+] Running ${L.length+1}/${L.length+1}\n${L.map(c=>` ✔ Container ${c.name}  Removed`).join('\n')}${L.length?'\n':''} ✔ Network ${proj}_default  Removed`); return; }
+  if(op==='ps'){ say('NAME        IMAGE                           COMMAND   SERVICE     CREATED          STATUS          PORTS'); mine().filter(c=>c.running).forEach(c=>say(`${c.name.padEnd(11)} ${c.image.padEnd(31)} "/init"   ${c.svc.padEnd(11)} ${ago(c.t).padEnd(16)} Up ${upTxt(c.t).padEnd(12)} ${portsTxt(c)}`)); return; }
+  if(op==='logs'){ mine().forEach(c=>say(c.log.split('\n').map(l=>`${c.name}  | ${l}`).join('\n'))); return; }
+  if(op==='stop'||op==='start'||op==='restart'){ for(const c of mine()){ if(op!=='start'&&c.running){ await ctrStop(H,c); c.stopped=true; } if(op!=='stop') await ctrStart(H,c); say(` ✔ Container ${c.name}  ${op==='stop'?'Stopped':op==='start'?'Started':'Restarted'}`); } return; }
+  if(op==='config'){ out(readF(loc(s,fp),fp)); return; }
+  die(`unknown docker command: "compose ${op}"`); }
+const ago=t=>{ const x=Math.max(1,Math.round((Date.now()-t)/1000)); return x<60?`${x} seconds ago`:`${Math.floor(x/60)} minutes ago`; };
+const upTxt=t=>{ const x=Math.max(1,Math.round((Date.now()-t)/1000)); return x<60?`${x} seconds`:`${Math.floor(x/60)} minutes`; };
+const portsTxt=c=>c.ports.map(p=>`0.0.0.0:${p.host}->${p.ctr}/${p.proto}, :::${p.host}->${p.ctr}/${p.proto}`).join(', ');
+C.docker=async(s,a,stdin)=>{ const H=s.M; H.ctr=H.ctr||{}; H.images=H.images||new Set();
+  if(a[0]==='--version'||a[0]==='version'){ say('Docker version 24.0.7, build 24.0.7-0ubuntu2~22.04.1'); return; }
+  if(s.user!=='root'&&!s.docker) die('permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get "http://%2Fvar%2Frun%2Fdocker.sock/v1.24/containers/json": dial unix /var/run/docker.sock: connect: permission denied');
+  const op=a[0], r=a.slice(1);
+  if(!op) die('Usage:  docker [OPTIONS] COMMAND\n\nCommon Commands:\n  run  ps  exec  logs  stop  start  restart  rm  images  pull  compose');
+  if(op==='compose'){ if(!H.pkgs.has('docker-compose-v2')) die("docker: 'compose' is not a docker command.\nSee 'docker --help'\n(Instala el plugin: sudo apt install docker-compose-v2)"); return compose(s,r); }
+  const C_=n=>{ const c=H.ctr[n]||Object.values(H.ctr).find(x=>x.id.startsWith(n)&&n.length>=3); if(!c) die(`Error response from daemon: No such container: ${n}`); return c; };
+  if(op==='ps'){ const all=r.includes('-a'); say('CONTAINER ID   IMAGE                           COMMAND   CREATED          STATUS                  PORTS                                           NAMES');
+    Object.values(H.ctr).filter(c=>all||c.running).forEach(c=>say(`${c.id.slice(0,12)}   ${c.image.padEnd(31)} "/init"   ${ago(c.t||Date.now()).padEnd(16)} ${(c.running?'Up '+upTxt(c.t):'Exited (0) 5 seconds ago').padEnd(23)} ${(c.running?portsTxt(c):'').padEnd(47)} ${c.name}`)); return; }
+  if(op==='images'){ say('REPOSITORY                      TAG       IMAGE ID       CREATED       SIZE'); [...H.images].forEach(i=>say(`${i.replace(/:.*/,'').padEnd(31)} latest    5b4b3c1e9a2f   2 weeks ago   146MB`)); return; }
+  if(op==='pull'){ if(!IMG.test(r[0]||'')) die(`Error response from daemon: pull access denied for ${r[0]}, repository does not exist or may require 'docker login'\n(Simulador) En el laboratorio solo existe lscr.io/linuxserver/wireguard`); H.images.add(r[0].replace(/:latest$/,'')); say(`Using default tag: latest\nlatest: Pulling from linuxserver/wireguard\nDigest: sha256:9f1c0c9a83e1d0b2e4b8e2c7…\nStatus: Downloaded newer image for ${r[0]}:latest`); return; }
+  if(op==='logs'){ const c=C_(r.filter(x=>!x.startsWith('-'))[0]||''); say(c.log||''); return; }
+  if(op==='stop'||op==='start'||op==='restart'){ for(const n of r){ const c=C_(n); if(op!=='start'&&c.running){ await ctrStop(H,c); c.stopped=true; } if(op!=='stop'&&!c.running) await ctrStart(H,c); say(n); } return; }
+  if(op==='rm'){ for(const n of r.filter(x=>!x.startsWith('-'))){ const c=C_(n); if(c.running&&!r.includes('-f')) die(`Error response from daemon: You cannot remove a running container ${c.id}. Stop the container before attempting removal or force remove`); if(c.running) await ctrStop(H,c); delete H.ctr[c.name]; delete E.M[c.mach]; say(n); } return; }
+  if(op==='exec'){ let i=0; while(i<r.length&&r[i].startsWith('-')){ if(['-e','-u','-w','--env','--user','--workdir'].includes(r[i])) i++; i++; } const c=C_(r[i]||''); const cmd=r.slice(i+1);
+    if(!c.running) die(`Error response from daemon: Container ${c.id} is not running`); if(!cmd.length) die('"docker exec" requires at least 2 arguments.');
+    const cm=E.M[c.mach], cs=sess(cm,'root',{cwd:'/',ctr:true,label:c.name});
+    if(['bash','sh','/bin/bash','/bin/sh'].includes(cmd[0])&&cmd.length===1){ if(!r.slice(0,i).some(x=>/^-\w*i/.test(x))) return; E.stack.push(cs); return; }
+    return runCmd(cs,cmd.map(v=>({v,q:"'"})),stdin); }
+  if(op==='run'){ const o={caps:[],env:{},ports:[],vols:[],restart:'no',priv:false,name:null,d:false}; let i=0; const val=x=>{ const e=x.indexOf('='); return e>0&&x.startsWith('--')?x.slice(e+1):r[++i]; };
+    for(;i<r.length&&r[i].startsWith('-');i++){ const x=r[i], k=x.split('=')[0];
+      if(/^-\w*d\w*$/.test(x)&&!x.startsWith('--')){ o.d=true; continue; }
+      if(k==='--name') o.name=val(x); else if(k==='--cap-add') o.caps.push(val(x)); else if(k==='-e'||k==='--env'){ const v=val(x), e=v.indexOf('='); o.env[v.slice(0,e)]=v.slice(e+1); }
+      else if(k==='-p'||k==='--publish') o.ports.push(portSpec(val(x))); else if(k==='-v'||k==='--volume') o.vols.push(volSpec(s,val(x),s.cwd)); else if(k==='--restart') o.restart=val(x);
+      else if(k==='--sysctl') val(x); else if(k==='--privileged') o.priv=true; else if(k==='--rm'||k==='--detach') o.d=o.d||k==='--detach'; else if(k==='-it'||k==='-ti'||k==='-i'||k==='-t') ; else die(`unknown flag: ${k}\nSee 'docker run --help'.`); }
+    const image=r[i]; if(!image) die('"docker run" requires at least 1 argument.');
+    if(image==='hello-world'){ say('Hello from Docker!\nThis message shows that your installation appears to be working correctly.'); return; }
+    if(!IMG.test(image)) die(`Unable to find image '${image}' locally\n(Simulador) En el laboratorio solo está disponible la imagen lscr.io/linuxserver/wireguard.`);
+    o.name=o.name||['eager','brave','calm'][Object.keys(H.ctr).length%3]+'_wireguard'; if(H.ctr[o.name]) die(`docker: Error response from daemon: Conflict. The container name "/${o.name}" is already in use by container "${H.ctr[o.name].id}". You have to remove (or rename) that container to be able to reuse that name.`);
+    if(!H.images.has(image.replace(/:latest$/,''))){ say(`Unable to find image '${image}' locally\nlatest: Pulling from linuxserver/wireguard\nStatus: Downloaded newer image for ${image}`); H.images.add(image.replace(/:latest$/,'')); }
+    const c=H.ctr[o.name]=newCtr(H,{...o,image,net:false}); await ctrStart(H,c); if(o.d) say(c.id); else { say(c.log); say('(Simulador) Sin -d el contenedor ocupa la terminal; aquí queda en segundo plano.','m'); } return; }
+  die(`docker: '${op}' is not a docker command.\nSee 'docker --help'`); };
+C.docker.pkg='docker.io';
+C['docker-compose']=()=>die("Command 'docker-compose' not found, but can be installed with:\nsudo apt install docker-compose\n(Simulador) La versión actual es el plugin: docker compose (con espacio).");
+C['/app/show-peer']=(s,a)=>{ if(!s.M.ctrOf) die('bash: /app/show-peer: No such file or directory'); for(const p of a){ const d=`/config/peer_${p}`, d2=`/config/peer${p}`; const f=cr(s.M,`${d}/peer_${p}.conf`)?d:cr(s.M,`${d2}/peer${p}.conf`)?d2:null; if(!f) die(`PEER ${p} is not active`); say(`PEER ${p} QR code (conf file is saved under ${f}):\n${QR}\n(Simulador) Con la app de WireGuard del móvil escanearías este QR.`); } };
+
+/* ── red del sistema: iptables, sysctl, ip, ss, systemctl, grupos ── */
+C.iptables=(s,a)=>{ needRoot(s,'iptables v1.8.7 (nf_tables): Permission denied (you must be root)');
+  const M=s.M; let t='filter', op=null, ch=null, L=false, v=false, S=false; const r={};
+  for(let i=0;i<a.length;i++){ const x=a[i];
+    if(x==='-t'||x==='--table') t=a[++i]; else if(['-A','-D','-I','--append','--delete','--insert'].includes(x)){ op={'-A':'A','-D':'D','-I':'I','--append':'A','--delete':'D','--insert':'I'}[x]; ch=a[++i]; if(op==='I'&&/^\d+$/.test(a[i+1]||'')) i++; }
+    else if(x==='-L'||x==='--list'){ L=true; if(a[i+1]&&!a[i+1].startsWith('-')) ch=a[++i]; } else if(x==='-S'){ S=true; if(a[i+1]&&!a[i+1].startsWith('-')) ch=a[++i]; }
+    else if(x==='-F'||x==='--flush'){ op='F'; if(a[i+1]&&!a[i+1].startsWith('-')) ch=a[++i]; }
+    else if(/^-[nvx]+$/.test(x)){ if(x.includes('v')) v=true; }
+    else if(x==='-s'||x==='--source') r.src=a[++i]; else if(x==='-d'||x==='--destination') r.dst=a[++i]; else if(x==='-o'||x==='--out-interface') r.out=a[++i]; else if(x==='-i'||x==='--in-interface') r.in=a[++i];
+    else if(x==='-j'||x==='--jump') r.j=a[++i]; else if(x==='-p'||x==='-m'||x==='--dport'||x==='--state'||x==='--ctstate') { r[x]=a[++i]; }
+    else die(`iptables v1.8.7 (nf_tables): unknown option "${x}"\nTry \`iptables -h' or 'iptables --help' for more information.`); }
+  if(r.src&&!r.src.includes('/')) r.src+='/32'; if(r.src) r.src=cidrNet(r.src);
+  const chains=t==='nat'?['PREROUTING','INPUT','OUTPUT','POSTROUTING']:['INPUT','FORWARD','OUTPUT'];
+  if(!['filter','nat'].includes(t)) die(`iptables v1.8.7 (nf_tables): table '${t}' does not exist\n(Simulador) En el laboratorio: tablas filter y nat`);
+  const list=c=>t==='nat'?(c==='POSTROUTING'?M.nat:[]):(c==='FORWARD'?M.fwd:[]);
+  const spec=n=>`-A ${t==='nat'?'POSTROUTING':'FORWARD'}${n.src?' -s '+n.src:''}${n.in?' -i '+n.in:''}${n.out?' -o '+n.out:''} -j ${n.j||'MASQUERADE'}`;
+  if(L||S){ const cs=ch?[ch]:chains; if(ch&&!chains.includes(ch)) die(`iptables: No chain/target/match by that name.`);
+    if(S){ cs.forEach(c=>say(`-P ${c} ACCEPT`)); cs.forEach(c=>list(c).forEach(n=>say(spec(n)))); return; }
+    say(cs.map(c=>{ const rows=list(c); const ln=[v?`Chain ${c} (policy ACCEPT 0 packets, 0 bytes)`:`Chain ${c} (policy ACCEPT)`, v?' pkts bytes target     prot opt in     out     source               destination         ':'target     prot opt source               destination         '];
+      rows.forEach(n=>{ const tg=(n.j||'MASQUERADE').padEnd(10); ln.push(v?`    0     0 ${tg} all  --  ${(n.in||'*').padEnd(6)} ${(n.out||'*').padEnd(7)} ${(n.src||'0.0.0.0/0').padEnd(20)} 0.0.0.0/0           `:`${tg} all  --  ${(n.src||'anywhere').padEnd(20)} anywhere            `); });
+      return ln.join('\n'); }).join('\n\n')); return; }
+  if(op==='F'){ if(t==='nat') M.nat=[]; else M.fwd=[]; return; }
+  if(!op) die('iptables v1.8.7 (nf_tables): no command specified\nTry `iptables -h\' or \'iptables --help\' for more information.');
+  if(!chains.includes(ch)) die(`iptables: No chain/target/match by that name.`);
+  if(t==='nat'&&ch!=='POSTROUTING'||t==='filter'&&ch!=='FORWARD') die(`(Simulador) En el laboratorio se simulan -t nat … POSTROUTING … -j MASQUERADE y … FORWARD … -j ACCEPT`);
+  if(!r.j) die('(Simulador) Falta el objetivo de la regla: -j MASQUERADE (nat) o -j ACCEPT (FORWARD)');
+  if(t==='nat'&&r.j!=='MASQUERADE'&&r.j!=='SNAT') die('(Simulador) En la tabla nat se simula -j MASQUERADE');
+  const n={src:r.src||null,out:r.out||null,in:r.in||null,j:r.j}; const arr=list(ch); const same=x=>x.src===n.src&&x.out===n.out&&x.in===n.in&&(x.j||'MASQUERADE')===n.j;
+  if(op==='D'){ const i=arr.findIndex(same); if(i<0) die('iptables: Bad rule (does a matching rule exist in that chain?).'); arr.splice(i,1); return; }
+  if(op==='I') arr.unshift(n); else arr.push(n); };
+const SYSCTL_CONF=`#
+# /etc/sysctl.conf - Configuration file for setting system variables
+# See /etc/sysctl.d/ for additional system variables.
+# See sysctl.conf (5) for information.
+#
+
+#kernel.domainname = example.com
+
+# Uncomment the next line to enable packet forwarding for IPv4
+#net.ipv4.ip_forward=1
+
+# Uncomment the next line to enable packet forwarding for IPv6
+#  Enabling this option disables Stateless Address Autoconfiguration
+#  based on Router Advertisements for this host
+#net.ipv6.conf.all.forwarding=1
+`;
+const sysFile=(M,f)=>(M.f[f]||'').split('\n').map(l=>l.replace(/[#;].*/,'').match(/^\s*([\w.\/]+)\s*=\s*(\S+)/)).filter(Boolean).map(m=>[m[1].replace(/\//g,'.'),m[2]]);
+C.sysctl=(s,a)=>{ const M=s.M, q=a.includes('-q'), set=(k,v)=>{ M.sysctl[k]=v; if(!q) say(`${k} = ${v}`); };
+  if(a.includes('-p')||a.some(x=>x.startsWith('--load'))){ const f=a.filter(x=>!x.startsWith('-'))[0]||'/etc/sysctl.conf'; const L=loc(s,f);
+    if(!isFile(L.M,L.p)) die(`sysctl: cannot open "${f}": No such file or directory`); const kv=sysFile(L.M,L.p);
+    if(kv.length) needRoot(s,`sysctl: permission denied on key "${kv[0][0]}"`); kv.forEach(([k,v])=>set(k,v)); return; }
+  if(a.includes('--system')){ needRoot(s,'sysctl: permission denied on key "kernel.printk"'); for(const f of [...Object.keys(M.f).filter(f=>/^\/etc\/sysctl\.d\/.+\.conf$/.test(f)).sort(),'/etc/sysctl.conf']){ if(!q) say(`* Applying ${f} ...`); sysFile(M,f).forEach(([k,v])=>set(k,v)); } return; }
+  const kvs=a.filter(x=>!x.startsWith('-')); if(!kvs.length) die('sysctl: en el laboratorio: sysctl clave | sysctl -w clave=valor | sysctl -p [fichero] | sysctl --system');
+  for(const x of kvs){ const [k,v]=x.split('='); if(v!=null){ needRoot(s,`sysctl: permission denied on key "${k}"`); set(k,v.trim()); } else say(a.includes('-n')?(M.sysctl[k]??'0'):`${k} = ${M.sysctl[k]??0}`); } };
+const pfx=ip=>ip.startsWith('172.31.')?20:/^172\.(17|18)\./.test(ip)?16:24;
+const devs=M=>[M.iface,...M.ips.slice(1).map((_,i)=>'eth'+(i+1)),...Object.keys(M.links),...Object.keys(M.wg)];
+function ipAddr(M,only,brief){ const L=[]; let n=1;
+  const add=(name,flags,body,br)=>{ n++; if(only&&only!==name) return; L.push(brief?br:`${n}: ${name}: ${flags}\n${body}`); };
+  if(!only||only==='lo'){ L.push(brief?'lo               UNKNOWN        127.0.0.1/8 ::1/128':'1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000\n    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n    inet 127.0.0.1/8 scope host lo\n       valid_lft forever preferred_lft forever'); }
+  M.ips.forEach((ip,i)=>{ const d=i?'eth'+i:M.iface, mac=`52:54:00:${(hash(M.name+d)%256).toString(16).padStart(2,'0')}:${(hash(d+M.name)%256).toString(16).padStart(2,'0')}:${(10+i).toString(16).padStart(2,'0')}`;
+    add(d,'<BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP group default qlen 1000',`    link/ether ${mac} brd ff:ff:ff:ff:ff:ff\n    inet ${ip}/${pfx(ip)} brd ${n2ip(ip2n(cidrNet(ip+'/'+pfx(ip)).split('/')[0])+2**(32-pfx(ip))-1)} scope global ${d}\n       valid_lft forever preferred_lft forever`,`${d.padEnd(16)} UP             ${ip}/${pfx(ip)}`); });
+  const t=M.links.tun0; if(t) add('tun0',`<POINTOPOINT,MULTICAST,NOARP${t.up?',UP,LOWER_UP':''}> mtu 1500 qdisc ${t.up?'fq_codel':'noop'} state ${t.up?'UNKNOWN':'DOWN'} group default qlen 500`,`    link/none ${t.addr?`\n    inet ${t.addr.split('/')[0]} peer ${t.peer}/${t.addr.split('/')[1]} scope global tun0`:''}`,`tun0             ${t.up?'UNKNOWN':'DOWN'}        ${t.addr||''}`);
+  for(const W of Object.values(M.wg)) add(W.name,'<POINTOPOINT,NOARP,UP,LOWER_UP> mtu '+W.mtu+' qdisc noqueue state UNKNOWN group default qlen 1000',`    link/none ${W.addr.map(a=>`\n    inet ${a} scope global ${W.name}\n       valid_lft forever preferred_lft forever`).join('')}`,`${W.name.padEnd(16)} UNKNOWN        ${W.addr.join(' ')}`);
+  if(only&&!L.length) die(`Device "${only}" does not exist.`); say(L.join('\n')); }
+const rtLine=r=>`${r.def?'default':r.net}${r.via?' via '+r.via:''} dev ${r.dev}${r.src?' proto kernel scope link src '+r.src:r.link?' scope link':''}`;
+const ipOld=C.ip;
+C.ip=(s,a0)=>{ const a=[...a0]; let brief=false; while(a[0]&&a[0].startsWith('-')){ const f=a.shift(); if(/^-br/.test(f)) brief=true; else if(!/^-(c|4|6|color|d|s|o|n)/.test(f)) die(`Option "${f}" is unknown, try "ip -help".`); }
+  const M=s.M, ob=a[0]||'', op=a[1]||'show';
+  if(/^a/.test(ob)&&['show','s','list','ls','sh'].includes(op)){ const d=a[2]==='dev'?a[3]:a[2]; return ipAddr(M,d,brief); }
+  if(/^l/.test(ob)&&['show','s','list','ls'].includes(op)&&!brief){ const ds=devs(M); say(['1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\n    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00',...ds.map((d,i)=>M.wg[d]?`${i+2}: ${d}: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\n    link/none`:`${i+2}: ${d}: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP mode DEFAULT group default qlen 1000\n    link/ether 52:54:00:12:34:${(i+0x56).toString(16)} brd ff:ff:ff:ff:ff:ff`)].join('\n')); return; }
+  if(/^l/.test(ob)&&brief){ say(['lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP>',...devs(M).map(d=>`${d.padEnd(16)} ${M.wg[d]?'UNKNOWN        <POINTOPOINT,NOARP,UP,LOWER_UP>':'UP             52:54:00:12:34:56 <BROADCAST,MULTICAST,UP,LOWER_UP>'}`)].join('\n')); return; }
+  if(/^ru/.test(ob)){ const F=wgFull(M); say(`0:\tfrom all lookup local${F?'\n32764:\tfrom all lookup main suppress_prefixlength 0\n32765:\tnot from all fwmark 0xca6c lookup 51820':''}\n32766:\tfrom all lookup main\n32767:\tfrom all lookup default`); return; }
+  if(/^r/.test(ob)){
+    if(op==='get'){ const ip=a[2]; if(!ip||!validIp(ip)) die(`Error: inet prefix is expected rather than "${ip||''}".`);
+      if(own(M,ip)){ say(`local ${ip} dev lo table local src ${ip} uid ${s.user==='root'?0:1000} \n    cache <local> `); return; }
+      const r=wgRoute(M,ip); if(!r) die('RTNETLINK answers: Network is unreachable');
+      say(`${ip}${r.via?' via '+r.via:''} dev ${r.dev}${r.table?' table '+r.table:''} src ${srcFor(M,r.dev)} uid ${s.user==='root'?0:1000} \n    cache `); return; }
+    if(['show','list','s','ls'].includes(op)||!a[1]){ if(a.includes('table')){ const tb=a[a.indexOf('table')+1]; const F=wgFull(M); if(tb==='51820'){ if(F) say(`default dev ${F.name} scope link`); return; } if(tb!=='main'){ if(tb==='all'||tb==='local'){} else die('Error: argument "'+tb+'" is wrong: table id value is invalid'); } }
+      const dev=a.includes('dev')?a[a.indexOf('dev')+1]:null; M.routes.filter(r=>!dev||r.dev===dev).forEach(r=>say(rtLine(r)));
+      const t=M.links.tun0; if(!dev&&t&&t.addr&&t.up) say(`${t.peer} dev tun0 proto kernel scope link src ${t.addr.split('/')[0]}`); return; }
+    if(op==='add'||op==='del'||op==='replace'){ const di=a.indexOf('dev'); if(di>0&&!devs(M).includes(a[di+1])) { needRoot(s,'RTNETLINK answers: Operation not permitted'); die(`Cannot find device "${a[di+1]}"`); }
+      const vi=a.indexOf('via'); if(op!=='del'&&vi>0){ needRoot(s,'RTNETLINK answers: Operation not permitted'); const via=a[vi+1]; const W=Object.values(M.wg).find(W=>W.addr.some(x=>plen(x)<32&&inCidr(via,x)));
+        if(W&&!(di>0)){ const net=a[2]==='default'?'0.0.0.0/0':a[2].includes('/')?cidrNet(a[2]):a[2]+'/32'; if(M.routes.some(r=>r.net===net)) die('RTNETLINK answers: File exists'); M.routes.push({net,via,dev:W.name}); return; } }
+      if(op==='replace'){ const net=a[2]==='default'?'0.0.0.0/0':a[2].includes('/')?a[2]:a[2]+'/32'; M.routes=M.routes.filter(r=>r.net!==net); return ipOld(s,['route','add',...a.slice(2)]); }
+      if(op==='add'&&a[2]&&a[2]!=='default'&&a[2].includes('/')&&cidrNet(a[2])!==a[2]) die('Error: Invalid prefix for given prefix length.');
+      return ipOld(s,a); } }
+  return ipOld(s,a); };
+const ssOld=C.ss;
+C.ss=(s,a)=>{ ssOld(s,a); const fl=a.join(''); if(!(/u/.test(fl)||!/t/.test(fl))) return; const M=s.M;
+  const rows=[]; Object.values(M.wg).forEach(W=>{ rows.push(['0.0.0.0:'+W.port,''],['[::]:'+W.port,'']); });
+  Object.values(M.ctr||{}).filter(c=>c.running).forEach(c=>c.ports.filter(p=>p.proto==='udp').forEach(p=>rows.push(['0.0.0.0:'+p.host,'docker-proxy'],['[::]:'+p.host,'docker-proxy'])));
+  rows.forEach(r=>say(`udp   UNCONN 0      0      ${r[0].padStart(18)}  ${'0.0.0.0:*'.padStart(16)} ${s.user==='root'&&/p/.test(fl)&&r[1]?`users:(("${r[1]}",pid=${3100},fd=4))`:''}`)); };
+const sysOld=C.systemctl;
+C.systemctl=async(s,a)=>{ const now=a.includes('--now'), b=a.filter(x=>!x.startsWith('-')), op=b[0], u=(b[1]||'').replace(/\.service$/,'');
+  if(/^wg-quick@/.test(u)) return wgSvc(s,op,u,now);
+  if(u==='docker'){ if(!s.M.pkgs.has('docker.io')) die('Unit docker.service could not be found.'); if(op==='status'){ say('● docker.service - Docker Application Container Engine\n     Loaded: loaded (/lib/systemd/system/docker.service; enabled; vendor preset: enabled)\n     Active: active (running) since Thu 2026-11-19 09:41:07 UTC\n       Docs: https://docs.docker.com'); return; } if(op==='is-enabled'){ say('enabled'); return; } needRoot(s,`Failed to ${op} docker.service: Access denied`); return; }
+  if(op==='list-units'||op==='list-unit-files'){ say([...s.M.enabled].map(x=>`${x}.service  enabled`).join('\n')||'0 unit files listed.'); return; }
+  return sysOld(s,b.slice(0,2)); };
+C.usermod=(s,a)=>{ needRoot(s,'usermod: Permission denied.\nusermod: cannot lock /etc/passwd; try again later.'); const u=a[a.length-1], gi=a.findIndex(x=>/^-a?G$/.test(x)||x==='-aG');
+  if(!s.M.users[u]) die(`usermod: user '${u}' does not exist`); if(gi<0) die('(Simulador) En el laboratorio: sudo usermod -aG docker USUARIO');
+  for(const g of (a[gi+1]||'').split(',')){ if(g==='docker'){ if(!s.M.pkgs.has('docker.io')) die("usermod: group 'docker' does not exist"); s.M.users[u].docker=true; } else if(g!=='sudo') die(`usermod: group '${g}' does not exist`); }
+  if(s.M.users[u].docker) say('(Simulador) El grupo nuevo se aplica al iniciar una sesión nueva: sal (exit) y vuelve a entrar, o ejecuta newgrp docker.','m'); };
+C.newgrp=(s,a)=>{ const U=s.M.users[s.user]; if(a[0]==='docker'&&(U.docker||s.user==='root')){ s.docker=true; return; } die(`newgrp: group '${a[0]||''}' does not exist`); };
+C.groups=s=>say(s.user==='root'?'root':`${s.user} adm sudo${s.docker?' docker':''}`);
+const hostOld=C.hostname; C.hostname=(s,a)=>{ if(a[0]==='-I'){ say(s.M.ips.concat(Object.values(s.M.wg).flatMap(W=>W.addr.map(x=>x.split('/')[0]))).join(' ')+' '); return; } return hostOld(s,a); };
+
 /* ── interfaz del entorno ── */
 const A={ m:n=>E.M[n], f:(n,p)=>E.M[n].f[p], mode:(n,p)=>modeOf(E.M[n],p), dir:(n,p)=>isDir(E.M[n],p), eff:(n,k)=>E.M[n].eff[k], pkg:(n,p)=>E.M[n].pkgs.has(p),
   logins:q=>E.logins.filter(l=>Object.entries(q||{}).every(([k,v])=>v instanceof RegExp?v.test(String(l[k])):typeof v==='function'?v(l[k]):l[k]===v)),
@@ -753,16 +1250,24 @@ const A={ m:n=>E.M[n], f:(n,p)=>E.M[n].f[p], mode:(n,p)=>modeOf(E.M[n],p), dir:(
   tuns:q=>E.tuns.filter(t=>Object.entries(q||{}).every(([k,v])=>(k==='on'||k==='srv'||k==='cli')?t[k].name===v:t[k]===v)),
   seen:q=>E.seen.filter(x=>Object.entries(q).every(([k,v])=>v instanceof RegExp?v.test(String(x[k])):x[k]===v)),
   keyOf:(n,p)=>E.keys[tokIn(E.M[n].f[p])]||null, tok:(n,p)=>tokIn(E.M[n].f[p]), has:(n,p,t)=>!!t&&(E.M[n].f[p]||'').includes(t),
-  cfg:(n,user,host)=>sshCfg(sess(E.M[n],user),host), depth:()=>E.stack.length, flags:E.flags, E, shuttle:()=>E.shuttle, procs:()=>E.procs, vpn:vpnOk };
+  cfg:(n,user,host)=>sshCfg(sess(E.M[n],user),host), depth:()=>E.stack.length, flags:E.flags, E, shuttle:()=>E.shuttle, procs:()=>E.procs, vpn:vpnOk,
+  wg:(n,i)=>E.M[n]&&E.M[n].wg[i], wgPub, hs:(W1,W2)=>!!(W1&&W2&&W1.priv&&W2.priv&&E.wgHs[pairKey(wgPub(W1.priv),wgPub(W2.priv))]),
+  conf:(n,p)=>wgParseConf(E.M[n].f[p]||''), ctrs:n=>Object.values((E.M[n]||{}).ctr||{}), files:(n,re)=>Object.keys(E.M[n].f).filter(f=>re.test(f)), sysFile:(n,f)=>sysFile(E.M[n],f) };
 function setupHelpers(){ return {
   key:(n,user,file,o={})=>mkKey(E.M[n],E.M[n].users[user].home+'/.ssh/'+file,o.type||'ed25519',o.comment||`${user}@${E.M[n].host}`,o.pass||'',o.bits),
   authorize:(n,user,tok,prefix)=>{ const M=E.M[n], h=M.users[user].home; mkdirp(M,h+'/.ssh'); M.mode[h+'/.ssh']=0o700; const p=h+'/.ssh/authorized_keys'; wr(M,p,(M.f[p]||'')+(prefix||'')+pubLine(tok)+'\n',0o600); },
   known:(n,user,name,target)=>{ const M=E.M[n], p=M.users[user].home+'/.ssh/known_hosts'; mkdirp(M,dirname(p)); wr(M,p,(M.f[p]||'')+`${name} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${E.M[target].hostTok}\n`,0o644); },
   write:(n,p,t,mode)=>wr(E.M[n],p,t,mode), mkdir:(n,p)=>mkdirp(E.M[n],p), svc:(n,s)=>E.M[n].svc.push(s), pkg:(n,p)=>E.M[n].pkgs.add(p),
   sshd:(n,edit)=>{ const M=E.M[n]; M.f['/etc/ssh/sshd_config']=edit(M.f['/etc/ssh/sshd_config']); M.eff=sshdParse(M).eff; },
-  pem:()=>{ const tok=newKey('rsa','labsuser','',2048); return tok; }, M:E.M, E }; }
+  pem:()=>{ const tok=newKey('rsa','labsuser','',2048); return tok; }, M:E.M, E,
+  machine:(n,o)=>machine(n,o), wgKey:()=>wgGen(), wgPub,
+  wgUp:(n,name)=>{ const M=E.M[n], c=wgParseConf(M.f[`/etc/wireguard/${name}.conf`]); if(c.errs.length) throw new Error(c.errs.join('; '));
+    c.peers.forEach(P=>{ if(P.ep){ const r=resolveName(M,P.ep.host); P.ep.ip=r&&r.ip; } });
+    const W={name,priv:c.iface.priv,port:c.iface.port||51820,addr:c.iface.addr.map(a=>a.includes('/')?a:a+'/32'),peers:c.peers,full:false,dns:c.iface.dns,mtu:1420,conf:`/etc/wireguard/${name}.conf`,post:c.iface.postdown,predown:[],svc:true};
+    M.wg[name]=W; W.addr.filter(a=>plen(a)<32).forEach(a=>M.routes.push({net:cidrNet(a),dev:name,src:a.split('/')[0],wg:name}));
+    c.peers.flatMap(P=>P.allowed).filter(a=>!a.includes(':')).forEach(a=>{ if(plen(a)===0) W.full=true; else if(!M.routes.some(r=>r.dev===name&&r.net===a)) M.routes.push({net:a,dev:name,link:true,wg:name}); }); return W; } }; }
 
-function setup(spec){ E.M={}; E.keys={}; E.stack=[]; E.tuns=[]; E.procs=[]; E.logins=[]; E.otp=[]; E.shuttle=null;
+function setup(spec){ E.M={}; E.keys={}; E.stack=[]; E.tuns=[]; E.procs=[]; E.logins=[]; E.otp=[]; E.shuttle=null; E.wgHs={}; E.wgTx={}; E.dns={}; E.wgWhy=null;
   machine('pc',{host:'pc-aula',ips:['192.168.8.230'],pub:NAT_AULA,gw:'192.168.8.1',sshd:false,users:{alumno:{home:'/home/alumno',pass:'alumno',sudo:true},root:{home:'/root'}},pkgs:['openssh-client','curl','netcat-openbsd','mysql-client','rsync']});
   machine('server',{host:'server',ips:[SERVER],pub:NAT_AULA,gw:'192.168.8.1',users:{alumno:{home:'/home/alumno',pass:'alumno',sudo:true},root:{home:'/root',pass:'toor'}},pkgs:['openssh-server','rsync','curl','tcpdump','gedit','netcat-openbsd'],svc:[{port:3306,bind:'127.0.0.1',name:'mysqld'}]});
   machine('bastion',{host:'bastion',ips:['192.168.8.110','10.10.0.1'],pub:NAT_AULA,gw:'192.168.8.1',users:{student:{home:'/home/student',pass:'student'},root:{home:'/root'}},pkgs:['openssh-server','netcat-openbsd','curl']});
@@ -778,11 +1283,12 @@ function setup(spec){ E.M={}; E.keys={}; E.stack=[]; E.tuns=[]; E.procs=[]; E.lo
   E.hist=[]; E.out=[]; E.seen=[]; E.traffic=[]; E.flags={}; A.flags=E.flags; return null; }
 
 async function run(line,body){ const s=cur(); const rec={cmd:line,ok:true,m:s.M.name,user:s.user,shape:SHAPE(tokenize(line).filter(t=>!t.op).map(t=>t.v))}; E.hist.push(rec);
-  let code=1; try{ code=await runLine(s,line,body); } catch(e){ if(!(e instanceof Fail)) { console.error(e); say('(error interno del simulador: '+e.message+')','e'); } }
+  E.wgWhy=null; let code=1; try{ code=await runLine(s,line,body); } catch(e){ if(!(e instanceof Fail)) { console.error(e); say('(error interno del simulador: '+e.message+')','e'); } }
+  if(code!==0&&E.wgWhy) say(`(Simulador) ${E.wgWhy}`,'m'); E.wgWhy=null;
   rec.ok=code===0; return code; }
 return { E, A, run, setup, prompt:()=>prompt(),
   takeOut(){ const o=E.out; E.out=[]; return o; },
-  saveEdit(t){ const ed=E.edit; E.edit=null; if(ed.ro){ say(`[ Error writing ${ed.L.p}: Permission denied ]`,'e'); return; } wr(ed.L.M,ed.L.p,t.endsWith('\n')?t:t+'\n',isFile(ed.L.M,ed.L.p)?null:0o666&~(ed.L.M.umask??0o022)); say(`[ Wrote ${t.split('\n').length} lines ]`,'m'); },
+  saveEdit(t){ const ed=E.edit; E.edit=null; if(ed.ro){ say(`[ Error writing ${ed.L.p}: Permission denied ]`,'e'); return; } wr(ed.L.M,ed.L.p,t.endsWith('\n')?t:t+'\n',isFile(ed.L.M,ed.L.p)?null:0o666&~(ed.um??0o022)); say(`[ Wrote ${t.split('\n').length} lines ]`,'m'); },
   cancelEdit(){ E.edit=null; }, sessions:()=>E.stack };
 }
 
@@ -795,6 +1301,73 @@ function withAws(S){ S.write('pc','/home/alumno/.ssh/labsuser.pem',S.M.pc.f['/ho
   const p='/home/alumno/.ssh/config'; S.write('pc',p,(S.M.pc.f[p]||'')+AWSCFG,0o644); }
 const pcKey=A=>A.tok('pc','/home/alumno/.ssh/id_ed25519');
 const cfgHas=(A,host,k,v)=>{ const c=A.cfg('pc','alumno',host); return v instanceof RegExp?v.test(c[k]||''):String(c[k]||'').toLowerCase()===String(v).toLowerCase(); };
+/* ── WireGuard: mundos de los ejercicios ── */
+const VPS_IP='203.0.113.10', PUB_A='198.51.100.20', PUB_B='198.51.100.70';
+const WGSHOW=/(^|\s)wg(\s+show\b|\s*$)/, IPA=/(^|\s)ip (-\w+ )*a(ddr?|ddress)?\b/;
+const VPSCFG=`Host vps\n    HostName ${VPS_IP}\n    User alumno\n    IdentityFile ~/.ssh/id_ed25519\n`;
+const ADMIN={alumno:{home:'/home/alumno',sudo:true,nopass:true},root:{home:'/root'}};
+function withVps(S,o={}){ S.machine('vps',{host:'vps-vpn',ips:o.lan?[VPS_IP,'10.20.0.1']:[VPS_IP],pub:VPS_IP,gw:'203.0.113.1',pubDirect:true,users:{...ADMIN,alumno:{...ADMIN.alumno}},pkgs:['openssh-server','curl','netcat-openbsd','iptables']});
+  const t=withKey(S); S.authorize('vps','alumno',t); S.known('pc','alumno',VPS_IP,'vps'); S.write('pc','/home/alumno/.ssh/config',VPSCFG,0o644);
+  if(o.lan) S.machine('nas',{host:'nas',ips:['10.20.0.30'],gw:'10.20.0.1',inet:false,sshd:false,users:{root:{home:'/root'}},svc:[{port:80,bind:'0.0.0.0',name:'nas',http:'<h1>NAS de la empresa · 10.20.0.30</h1>\n<p>Copias de seguridad · Documentos compartidos</p>'}]}); }
+function wgDir(S,n){ S.pkg(n,'wireguard'); S.pkg(n,'wireguard-tools'); S.mkdir(n,'/etc/wireguard'); S.M[n].mode['/etc/wireguard']=0o700; }
+// el túnel del ejercicio de cliente-servidor, ya hecho
+function withWg(S){ withVps(S,{lan:true}); const kp=S.wgKey(), kv=S.wgKey();
+  for(const [n,k] of [['pc',kp],['vps',kv]]){ wgDir(S,n); S.write(n,'/etc/wireguard/private.key',k+'\n',0o600); S.write(n,'/etc/wireguard/public.key',S.wgPub(k)+'\n',0o644); }
+  S.write('vps','/etc/wireguard/wg0.conf',`[Interface]\nAddress = 10.8.0.1/24\nListenPort = 51820\nPrivateKey = ${kv}\n\n[Peer]\n# pc-aula\nPublicKey = ${S.wgPub(kp)}\nAllowedIPs = 10.8.0.2/32\n`,0o600);
+  S.write('pc','/etc/wireguard/wg0.conf',`[Interface]\nAddress = 10.8.0.2/24\nPrivateKey = ${kp}\n\n[Peer]\nPublicKey = ${S.wgPub(kv)}\nEndpoint = ${VPS_IP}:51820\nAllowedIPs = 10.8.0.0/24\nPersistentKeepalive = 25\n`,0o600);
+  S.wgUp('vps','wg0'); S.M.vps.enabled.add('wg-quick@wg0'); const W=S.wgUp('pc','wg0'); W.svc=false; W.port=41641; }
+const COMPOSE=`services:
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: wireguard
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Europe/Madrid
+      - SERVERURL=${VPS_IP}
+      - SERVERPORT=51820
+      - PEERS=pc
+      - PEERDNS=auto
+      - INTERNAL_SUBNET=10.13.13.0
+      - ALLOWEDIPS=0.0.0.0/0
+    volumes:
+      - ./config:/config
+      - /lib/modules:/lib/modules
+    ports:
+      - 51820:51820/udp
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    restart: unless-stopped
+`;
+// dos sedes unidas por WireGuard (como el documento de referencia: Raspberry Pi en A, VM de Proxmox en B)
+function withSites(S){ const P=S.M.pc; P.host='pc-sedea'; P.ips=['192.168.1.50']; P.gw='192.168.1.1'; P.pub=PUB_A;
+  P.routes=[{net:'0.0.0.0/0',via:'192.168.1.1',dev:'eth0',def:true},{net:'192.168.1.0/24',dev:'eth0',src:'192.168.1.50'}];
+  S.machine('gwa',{host:'raspberrypi',ips:['192.168.1.250'],gw:'192.168.1.1',pub:PUB_A,udpFwd:{18820:51820},os:'Debian GNU/Linux 12 (bookworm)',users:{...ADMIN,alumno:{...ADMIN.alumno}},pkgs:['openssh-server','curl','iptables']});
+  S.machine('gwb',{host:'wg-sedeb',ips:['172.26.44.99'],gw:'172.26.44.254',pub:PUB_B,iface:'ens18',udpFwd:{18026:51820},users:{...ADMIN,alumno:{...ADMIN.alumno}},pkgs:['openssh-server','curl','iptables']});
+  S.machine('srvb',{host:'intranet-b',ips:['172.26.44.20'],gw:'172.26.44.254',pub:PUB_B,sshd:false,users:{root:{home:'/root'}},svc:[{port:80,bind:'0.0.0.0',name:'intranet-b',http:'<h1>Intranet de la sede B · 172.26.44.20</h1>'}]});
+  S.E.dns['sede-a.ddns.net']=PUB_A; S.E.dns['sede-b.ddns.net']=PUB_B;
+  const t=withKey(S); S.authorize('gwa','alumno',t); S.authorize('gwb','alumno',t); S.known('pc','alumno','192.168.1.250','gwa'); S.known('pc','alumno','sede-b.ddns.net','gwb');
+  S.write('pc','/home/alumno/.ssh/config','Host sede-a\n    HostName 192.168.1.250\n    User alumno\n\nHost sede-b\n    HostName sede-b.ddns.net\n    User alumno\n',0o644); }
+const siteConf=(me,addr,key,lanIf,peer,ep,allowed)=>`[Interface]
+Address = ${addr}
+ListenPort = 51820
+PostUp = wg set %i private-key /etc/wireguard/${key}.key
+PreUp = sysctl -w net.ipv4.ip_forward=1
+PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o ${lanIf} -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o ${lanIf} -j MASQUERADE
+
+[Peer]
+# ${me==='a'?'sede B':'sede A'}
+PublicKey = ${peer}
+Endpoint = ${ep}
+AllowedIPs = ${allowed}
+PersistentKeepalive = 25
+`;
+const SITE_A=siteConf('a','10.0.0.1/30','host-a','eth0','$(ssh sede-b "sudo cat /etc/wireguard/host-b.pub")','sede-b.ddns.net:18026','172.26.44.0/24, 10.0.0.0/30');
+const SITE_B=siteConf('b','10.0.0.2/30','host-b','ens18','$(ssh sede-a "sudo cat /etc/wireguard/host-a.pub")','sede-a.ddns.net:18820','192.168.1.0/24, 10.0.0.0/30');
 const SPECS={
 'e-primera':{ note:`Estás en tu PC (<code>alumno@pc-aula</code>). El servidor del aula es <code>${SERVER}</code>; usuario <code>alumno</code>, contraseña <code>alumno</code>.`,
   checks:[['Has iniciado sesión en el servidor con contraseña',A=>A.logins({to:'server',user:'alumno'}).length>0],
@@ -942,7 +1515,72 @@ const SPECS={
     ['curl ifconfig.me sale por la IP de AWS (sin proxy ni sshuttle)',A=>A.seen({ip:AWS_IP,from:'pc'}).length>0&&!A.shuttle()]],
   sol:['ssh aws',"sudo sed -i 's/^#PermitTunnel no/PermitTunnel yes/' /etc/ssh/sshd_config","sudo sed -i 's/^#PermitRootLogin prohibit-password/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config",'sudo cp ~/.ssh/authorized_keys /root/.ssh/authorized_keys','sudo systemctl restart ssh','sudo sysctl -w net.ipv4.ip_forward=1','sudo iptables -t nat -A POSTROUTING -s 10.10.10.0/24 -o ens5 -j MASQUERADE','exit',
     'sudo ssh -i ~/.ssh/labsuser.pem -w any:any -fN root@54.234.203.133','sudo ip addr add 10.10.10.2/24 peer 10.10.10.1 dev tun0','sudo ip link set tun0 up','ssh aws "sudo ip addr add 10.10.10.1/24 peer 10.10.10.2 dev tun0 && sudo ip link set tun0 up"','ping -c 2 10.10.10.1',
-    'sudo ip route add 54.234.203.133/32 via 192.168.8.1','sudo ip route add 0.0.0.0/1 via 10.10.10.1 dev tun0','sudo ip route add 128.0.0.0/1 via 10.10.10.1 dev tun0','curl ifconfig.me'], ans:['alumno','yes'] }
+    'sudo ip route add 54.234.203.133/32 via 192.168.8.1','sudo ip route add 0.0.0.0/1 via 10.10.10.1 dev tun0','sudo ip route add 128.0.0.0/1 via 10.10.10.1 dev tun0','curl ifconfig.me'], ans:['alumno','yes'] },
+'e-wg-cs':{ note:`Tu PC (<code>pc-aula</code>, 192.168.8.230) sale a Internet por el NAT del instituto. Tienes un servidor en Internet, <code>vps-vpn</code> (<code>${VPS_IP}</code>), con el atajo <code>ssh vps</code> (usuario alumno, sudo sin contraseña). En tu PC la contraseña de sudo es <code>alumno</code>. Ninguno de los dos tiene WireGuard instalado.`,
+  setup:S=>withVps(S),
+  checks:[['WireGuard instalado en el PC y en el VPS',A=>A.pkg('pc','wireguard-tools')&&A.pkg('vps','wireguard-tools')],
+    ['Claves privadas y wg0.conf solo legibles por root (600) en los dos equipos',A=>['pc','vps'].every(n=>{ const W=A.wg(n,'wg0'); if(!W||!W.priv) return false; const fs=A.files(n,/^\/etc\/wireguard\//).filter(f=>f.endsWith('.conf')||(A.f(n,f)||'').includes(W.priv)); return fs.length>1&&fs.every(f=>!(A.mode(n,f)&0o077)); }),'wg genkey | sudo tee fichero crea el fichero con permisos 644: después, sudo chmod 600 (o umask 077 antes de generarla)'],
+    ['VPS: wg0 activa con 10.8.0.1/24, ListenPort 51820 y arranque automático',A=>{ const W=A.wg('vps','wg0'); return W&&W.addr.includes('10.8.0.1/24')&&W.port===51820&&W.svc&&A.m('vps').enabled.has('wg-quick@wg0'); },'sudo systemctl enable --now wg-quick@wg0 (enable = al arrancar; --now = y ahora)'],
+    ['VPS: el [Peer] del PC lleva su clave pública y AllowedIPs = 10.8.0.2/32',A=>{ const W=A.wg('vps','wg0'), P=A.wg('pc','wg0'); return W&&P&&P.priv&&W.peers.some(p=>p.pub===A.wgPub(P.priv)&&p.allowed.join()==='10.8.0.2/32'); },'En el servidor, cada cliente es un [Peer] con SU IP del túnel en /32'],
+    ['PC: wg0 con 10.8.0.2/24 y Endpoint 203.0.113.10:51820',A=>{ const W=A.wg('pc','wg0'); return W&&W.addr.includes('10.8.0.2/24')&&W.peers.some(p=>p.ep&&p.ep.ip===VPS_IP&&p.ep.port===51820); }],
+    ['Handshake hecho y comprobado con wg show en los dos extremos',A=>A.hs(A.wg('pc','wg0'),A.wg('vps','wg0'))&&A.ran(WGSHOW,'pc')&&(A.ran(WGSHOW,'vps')||A.ran(/^ssh .*\bwg\b/,'pc')),'wg show necesita root: sudo wg show. Busca "latest handshake"'],
+    ['IP del túnel comprobada con ip a en el PC y en el VPS',A=>A.ran(IPA,'pc')&&(A.ran(IPA,'vps')||A.ran(/^ssh .*\bip (-\w+ )*a/,'pc'))],
+    ['ping por el túnel en los dos sentidos (10.8.0.1 ⇄ 10.8.0.2)',A=>A.seen({ping:'10.8.0.1',from:'pc'}).length>0&&A.seen({ping:'10.8.0.2',from:'vps'}).length>0]],
+  sol:['sudo apt install wireguard','wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key','sudo chmod 600 /etc/wireguard/private.key',
+    'sudo cat /etc/wireguard/public.key | ssh vps "cat > pc.pub"','ssh vps','sudo apt install wireguard','wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key','sudo chmod 600 /etc/wireguard/private.key',
+    {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.1/24\nListenPort = 51820\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n[Peer]\n# pc-aula\nPublicKey = $(cat pc.pub)\nAllowedIPs = 10.8.0.2/32\n'},
+    'sudo chmod 600 /etc/wireguard/wg0.conf','sudo systemctl enable --now wg-quick@wg0','sudo wg show','ip a show wg0','exit',
+    {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.2/24\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n[Peer]\nPublicKey = $(ssh vps "sudo cat /etc/wireguard/public.key")\nEndpoint = 203.0.113.10:51820\nAllowedIPs = 10.8.0.0/24\nPersistentKeepalive = 25\n'},
+    'sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo wg show','ip a show wg0','ping -c 3 10.8.0.1','ssh vps "ping -c 3 10.8.0.2"','ssh vps "sudo wg show"'], ans:['alumno'] },
+'e-wg-split':{ note:`El túnel del ejercicio anterior ya funciona: PC <code>10.8.0.2</code> ⇄ VPS <code>10.8.0.1</code> (wg0 en los dos; en el VPS arranca con el sistema). Detrás del VPS, en su segunda tarjeta (<code>eth1</code>, <code>10.20.0.1</code>), está la red privada de la empresa <code>10.20.0.0/24</code> con un NAS web en <code>10.20.0.30</code>. Sudo del PC: <code>alumno</code>; en el VPS, sin contraseña.`,
+  setup:S=>withWg(S),
+  checks:[['Has comprobado por dónde sale cada destino (ip route get)',A=>A.ran(/\bip (-\w+ )*r\w* get\b/,'pc')],
+    ['VPS: reenvío de paquetes activado y persistente',A=>A.m('vps').sysctl['net.ipv4.ip_forward']==='1'&&[...A.files('vps',/^\/etc\/sysctl\.d\/.+\.conf$/),'/etc/sysctl.conf'].some(f=>A.sysFile('vps',f).some(([k,v])=>k==='net.ipv4.ip_forward'&&v==='1')),'sysctl -w se pierde al reiniciar: guárdalo en /etc/sysctl.d/99-wireguard.conf y aplícalo con sudo sysctl -p ese_fichero'],
+    ['Split tunnel: llegas al NAS 10.20.0.30 a través de la VPN',A=>A.seen({svc:'nas',from:'pc'}).length>0],
+    ['Split tunnel: Internet te sigue viendo con la IP del aula',A=>A.seen({ip:NAT_AULA,from:'pc',wg:true,full:false}).length>0],
+    ['Túnel completo: Internet te ve con la IP del VPS',A=>A.seen({ip:VPS_IP,from:'pc',full:true}).length>0,'Con AllowedIPs = 0.0.0.0/0 el VPS reenvía hacia Internet: necesita MASQUERADE de 10.8.0.0/24 por eth0'],
+    ['VPS: el NAT se activa y se quita con wg0 (PostUp/PostDown en wg0.conf)',A=>{ const c=A.conf('vps','/etc/wireguard/wg0.conf'); return c.iface.post.some(x=>/MASQUERADE/.test(x))&&c.iface.postdown.some(x=>/MASQUERADE/.test(x))&&A.m('vps').nat.some(n=>n.out==='eth0'); }],
+    ['Terminas en split tunnel: AllowedIPs = 10.8.0.0/24, 10.20.0.0/24 en el PC',A=>{ const W=A.wg('pc','wg0'); return W&&!W.full&&W.peers.some(p=>p.allowed.includes('10.20.0.0/24')&&p.allowed.includes('10.8.0.0/24')); }],
+    ['El VPS mantiene AllowedIPs = 10.8.0.2/32 para el PC',A=>{ const W=A.wg('vps','wg0'); return W&&W.peers.some(p=>p.allowed.join()==='10.8.0.2/32'); },'En el servidor, AllowedIPs del peer dice qué IP de origen acepta de ese cliente: no cambia con split ni con full']],
+  sol:['ip route get 10.20.0.30','curl 10.20.0.30',"sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.8.0.0/24, 10.20.0.0/24|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','ip route get 10.20.0.30','curl 10.20.0.30',
+    'ssh vps',"echo 'net.ipv4.ip_forward=1' | sudo tee /etc/sysctl.d/99-wireguard.conf",'sudo sysctl -p /etc/sysctl.d/99-wireguard.conf','exit','curl 10.20.0.30','curl ifconfig.me',
+    "sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 0.0.0.0/0|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','ip route get 8.8.8.8','curl ifconfig.me',
+    'ssh vps',"sudo sed -i '4i PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE' /etc/wireguard/wg0.conf","sudo sed -i '5i PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE' /etc/wireguard/wg0.conf",
+    'sudo systemctl restart wg-quick@wg0','sudo iptables -t nat -L POSTROUTING -n -v','exit','curl ifconfig.me',
+    "sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.8.0.0/24, 10.20.0.0/24|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','curl ifconfig.me','curl 10.20.0.30'], ans:['alumno'] },
+'e-wg-docker':{ note:`Mismo VPS (<code>ssh vps</code>, ${VPS_IP}, sudo sin contraseña), pero esta vez sin WireGuard instalado: montarás el servidor con Docker y la imagen <code>lscr.io/linuxserver/wireguard</code>. Tu PC ya tiene <code>wireguard-tools</code>; sudo: <code>alumno</code>.`,
+  setup:S=>{ withVps(S); S.pkg('pc','wireguard'); S.pkg('pc','wireguard-tools'); S.mkdir('pc','/etc/wireguard'); S.M.pc.mode['/etc/wireguard']=0o700; },
+  checks:[['Docker y el plugin compose instalados en el VPS',A=>A.pkg('vps','docker.io')&&A.pkg('vps','docker-compose-v2')],
+    ['Contenedor wireguard en marcha con NET_ADMIN y 51820/udp publicado',A=>A.ctrs('vps').some(c=>c.running&&(c.caps.includes('NET_ADMIN')||c.priv)&&c.ports.some(p=>p.proto==='udp'&&p.host===51820&&p.ctr===51820)),'El puerto de WireGuard es UDP: "51820:51820/udp" (sin /udp, Docker publica TCP)'],
+    ['El contenedor ha generado la configuración del cliente (peer_pc/peer_pc.conf)',A=>A.files('vps',/\/peer_pc\/peer_pc\.conf$/).length>0,'PEERS=pc crea /config/peer_pc/peer_pc.conf (en el VPS: ./config/peer_pc/)'],
+    ['PC: wg0 levantada con esa configuración (DNS incluido: hace falta openresolv)',A=>{ const W=A.wg('pc','wg0'); return W&&W.dns.length>0&&A.ctrs('vps').some(c=>{ const S=(A.m(c.mach)||{wg:{}}).wg.wg0; return S&&S.priv&&W.peers.some(p=>p.pub===A.wgPub(S.priv)); }); }],
+    ['Has mirado el handshake dentro del contenedor (docker exec … wg show)',A=>A.ran(/docker exec .*\bwg\b/)&&A.ctrs('vps').some(c=>A.hs(A.wg('pc','wg0'),(A.m(c.mach)||{wg:{}}).wg.wg0))],
+    ['ping a 10.13.13.1, el servidor dentro del contenedor',A=>A.seen({ping:'10.13.13.1',from:'pc'}).length>0],
+    ['Internet te ve con la IP del VPS',A=>A.seen({ip:VPS_IP,from:'pc',full:true}).length>0]],
+  sol:['ssh vps','sudo apt install docker.io docker-compose-v2','mkdir ~/wireguard','cd ~/wireguard',{line:"cat > compose.yaml << 'EOF'",body:COMPOSE},
+    'sudo docker compose up -d','sudo docker compose ps','sudo docker compose logs','ls config','sudo docker exec wireguard wg show','exit',
+    'ssh vps "cat wireguard/config/peer_pc/peer_pc.conf" | sudo tee /etc/wireguard/wg0.conf','sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo apt install openresolv','sudo wg-quick up wg0',
+    'ping -c 3 10.13.13.1','curl ifconfig.me','ssh vps "sudo docker exec wireguard wg show"'], ans:['alumno'] },
+'e-wg-s2s':{ note:`Estás en un PC de la <b>sede A</b> (<code>192.168.1.50</code>). Pasarelas: sede A, una Raspberry Pi (<code>ssh sede-a</code>, 192.168.1.250, interfaz eth0); sede B, una VM Ubuntu (<code>ssh sede-b</code>, 172.26.44.99, entra por DDNS). Las dos con usuario alumno y sudo sin contraseña. Los routers ya redirigen <code>sede-a.ddns.net:18820/udp → 192.168.1.250:51820</code> y <code>sede-b.ddns.net:18026/udp → 172.26.44.99:51820</code>. En la sede B hay una intranet en <code>172.26.44.20</code>. Sudo de tu PC: <code>alumno</code>.`,
+  setup:S=>withSites(S),
+  checks:[['Claves de cada sede generadas y protegidas (host-a.key / host-b.key, 600)',A=>[['gwa','host-a'],['gwb','host-b']].every(([n,k])=>A.f(n,`/etc/wireguard/${k}.key`)&&!(A.mode(n,`/etc/wireguard/${k}.key`)&0o077))],
+    ['Sede A: wgA 10.0.0.1/30; su peer (B) con AllowedIPs 172.26.44.0/24, 10.0.0.0/30 y Endpoint sede-b.ddns.net:18026',A=>{ const W=A.wg('gwa','wgA'), B=A.wg('gwb','wgB'); return W&&B&&B.priv&&W.addr.includes('10.0.0.1/30')&&W.peers.some(p=>p.pub===A.wgPub(B.priv)&&p.allowed.includes('172.26.44.0/24')&&p.allowed.includes('10.0.0.0/30')&&p.ep&&p.ep.ip===PUB_B&&p.ep.port===18026); },'El Endpoint es el puerto EXTERNO del router de la otra sede (18026), no el 51820'],
+    ['Sede B: wgB 10.0.0.2/30; su peer (A) con AllowedIPs 192.168.1.0/24, 10.0.0.0/30 y Endpoint sede-a.ddns.net:18820',A=>{ const W=A.wg('gwb','wgB'), B=A.wg('gwa','wgA'); return W&&B&&B.priv&&W.addr.includes('10.0.0.2/30')&&W.peers.some(p=>p.pub===A.wgPub(B.priv)&&p.allowed.includes('192.168.1.0/24')&&p.allowed.includes('10.0.0.0/30')&&p.ep&&p.ep.ip===PUB_A&&p.ep.port===18820); }],
+    ['Las dos pasarelas reenvían (ip_forward) y enmascaran por su interfaz LAN',A=>A.m('gwa').sysctl['net.ipv4.ip_forward']==='1'&&A.m('gwb').sysctl['net.ipv4.ip_forward']==='1'&&A.m('gwa').nat.some(n=>n.out==='eth0')&&A.m('gwb').nat.some(n=>n.out==='ens18'),'La sede B es una VM de Proxmox: su interfaz es ens18 (ip -c a), no eth0'],
+    ['wg-quick@wgA y wg-quick@wgB habilitados y en marcha',A=>A.m('gwa').enabled.has('wg-quick@wgA')&&A.m('gwb').enabled.has('wg-quick@wgB')&&(A.wg('gwa','wgA')||{}).svc&&(A.wg('gwb','wgB')||{}).svc],
+    ['Handshake entre sedes comprobado con wg show',A=>A.hs(A.wg('gwa','wgA'),A.wg('gwb','wgB'))&&A.tried(/(^|\s|")(sudo )?wg( show\b|\s*"?$)/)],
+    ['PC de la sede A: ruta a 172.26.44.0/24 por la Raspberry y la intranet de B responde',A=>A.m('pc').routes.some(r=>r.net==='172.26.44.0/24'&&r.via==='192.168.1.250')&&A.seen({svc:'intranet-b',from:'pc'}).length>0,'Tu PC no sabe que 172.26.44.0/24 está tras la Raspberry: sudo ip route add 172.26.44.0/24 via 192.168.1.250'],
+    ['Desde la sede B llegas a un equipo de la sede A (ping 192.168.1.50)',A=>A.seen({ping:'192.168.1.50',from:'gwb'}).length>0],
+    ['Internet sigue saliendo por cada sede (sin 0.0.0.0/0)',A=>{ const i=A.E.seen.findIndex(x=>x.svc==='intranet-b'); return i>=0&&A.E.seen.slice(i).some(x=>x.ip===PUB_A&&x.from==='pc')&&!['gwa','gwb'].some(n=>Object.values(A.m(n).wg).some(W=>W.full)); },'Después de montar el túnel, curl ifconfig.me desde el PC debe seguir dando la IP de la sede A'],
+    ['Tras reiniciar una pasarela, el túnel vuelve solo',A=>Object.values(A.flags.reboot||{}).some(i=>A.E.seen.slice(i).some(x=>x.svc==='intranet-b'&&x.from==='pc')),'sudo reboot en una pasarela y vuelve a probar curl 172.26.44.20 desde el PC']],
+  sol:['ssh sede-a "ip -c a"','ssh sede-b "ip -c a"','ssh sede-a "sudo apt install -y wireguard"','ssh sede-b "sudo apt install -y wireguard"',
+    'ssh sede-a "wg genkey | sudo tee /etc/wireguard/host-a.key | wg pubkey | sudo tee /etc/wireguard/host-a.pub"','ssh sede-b "wg genkey | sudo tee /etc/wireguard/host-b.key | wg pubkey | sudo tee /etc/wireguard/host-b.pub"',
+    'ssh sede-a "sudo chmod 600 /etc/wireguard/host-a.key"','ssh sede-b "sudo chmod 600 /etc/wireguard/host-b.key"',
+    {line:'ssh sede-a "sudo tee /etc/wireguard/wgA.conf" << EOF',body:SITE_A},{line:'ssh sede-b "sudo tee /etc/wireguard/wgB.conf" << EOF',body:SITE_B},
+    'ssh sede-a "sudo chmod 600 /etc/wireguard/wgA.conf && sudo systemctl enable --now wg-quick@wgA"','ssh sede-b "sudo chmod 600 /etc/wireguard/wgB.conf && sudo systemctl enable --now wg-quick@wgB"',
+    'ssh sede-a "sudo wg show"','ssh sede-b "sudo wg show"','ssh sede-b "ip r get 192.168.1.50"','ssh sede-b "ping -c 3 192.168.1.50"',
+    'curl 172.26.44.20','sudo ip route add 172.26.44.0/24 via 192.168.1.250','ip route get 172.26.44.20','curl 172.26.44.20','curl ifconfig.me',
+    'ssh sede-b "sudo reboot"','ssh sede-b "sudo wg show"','curl 172.26.44.20'], ans:['alumno'] }
 };
 
 if(typeof module!=='undefined') module.exports={Env,SPECS,tokenize,parse,inCidr};
@@ -1038,7 +1676,7 @@ rb.addEventListener('click',()=>{ if(env.ih.length&&Date.now()-rbArm>4000){ rbAr
 $('#labCheck').addEventListener('click',()=>evaluate(false)); $('#labSol').addEventListener('click',()=>evaluate(true));
 document.addEventListener('keydown',e=>{ if($('#lab').hidden||e.target===In||e.target.tagName==='TEXTAREA') return; if(e.key==='Escape') close(); },true);
 function solCmds(sol){ const outc=[]; for(const c of sol.querySelectorAll('pre.sh code')) for(const l of (c.dataset.raw||c.textContent).split('\n')){ if(/^│/.test(l)||/^\s*#/.test(l)||!l.trim()) continue;
-    for(const g of parse(l.replace(/\s{2,}#\s.*$/,''))) for(const p of g.pipe){ const a=p.argv.map(t=>t.v); const sh=SHAPE(a); if(/^(ssh|scp|sftp|rsync|sshfs|sshuttle|tsocks|curl|nc|sudo|ssh-\w+|eval|google-authenticator|fusermount3|mysql|ip|systemctl)/.test(a[0])&&!outc.some(o=>o.shape===sh)) outc.push({shape:sh,cmd:a.map(x=>/\s/.test(x)?`"${x}"`:x).join(' ')}); } }
+    for(const g of parse(l.replace(/\s{2,}#\s.*$/,''))) for(const p of g.pipe){ const a=p.argv.map(t=>t.v); const sh=SHAPE(a); if(/^(ssh|scp|sftp|rsync|sshfs|sshuttle|tsocks|curl|nc|sudo|ssh-\w+|eval|google-authenticator|fusermount3|mysql|ip|systemctl|wg|wg-quick|docker|ping|iptables|sysctl|pkill|pgrep|ps)/.test(a[0])&&!outc.some(o=>o.shape===sh)) outc.push({shape:sh,cmd:a.map(x=>/\s/.test(x)?`"${x}"`:x).join(' ')}); } }
   return outc; }
 function evaluate(showSol){ const s=EX[cur], spec=SPECS[s.id]||{}, A=env.A;
   const rs=(spec.checks||[]).map(([t,fn,h])=>{ let ok=false; try{ ok=!!fn(A); }catch(e){} return {t,ok,h}; });

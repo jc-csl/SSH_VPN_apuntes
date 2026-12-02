@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SSH en la práctica · ASIR</title>
+<title>SSH, túneles y VPN WireGuard · ASIR</title>
 <script>try{ const t=localStorage.getItem('ssh-theme'); if(t==='dark'||t==='light') document.documentElement.dataset.theme=t; }catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -362,8 +362,8 @@ pre .g{color:#ff9e64;font-weight:600}
   <canvas id="heroCanvas" width="540" height="520" aria-hidden="true"></canvas>
   <div class="inner">
     <p class="meta" style="margin:0 0 .6em">Administración de Sistemas Informáticos en Red · Servicios en Red e Internet</p>
-    <h1>SSH en la práctica: de novato a experto en conexiones seguras</h1>
-    <p class="sub">Cómo funciona por dentro (Diffie-Hellman, claves, known_hosts), cómo asegurar el servidor y cómo usarlo cada día: copiar archivos, montar carpetas, túneles, proxy SOCKS, saltos por un bastión, 2FA y VPN. Cada idea se practica en un <b>laboratorio con terminal simulada</b> que se corrige solo.</p>
+    <h1>SSH, túneles y VPN WireGuard: de novato a experto en conexiones seguras</h1>
+    <p class="sub">Cómo funciona por dentro (Diffie-Hellman, claves, known_hosts), cómo asegurar el servidor y cómo usarlo cada día: copiar archivos, montar carpetas, túneles, proxy SOCKS, saltos por un bastión y 2FA, y montar VPN con SSH y con <b>WireGuard</b> (cliente-servidor, split tunnel, Docker y site-to-site). Cada idea se practica en un <b>laboratorio con terminal simulada</b> que se corrige solo.</p>
     <div class="btns">
       <a class="btn primary" href="#como">Empezar</a>
       <button class="btn" type="button" data-present>▶ Presentar desde aquí</button>
@@ -374,9 +374,9 @@ pre .g{color:#ff9e64;font-weight:600}
       <div class="main"><img src="img/logo-sanluis.png" alt="Centro San Luis" width="500" height="110"></div>
     </div>
     <p class="meta">Centro San Luis · CFGS ASIR · curso 2026-27 · Profesor: Juan Carlos San Román</p>
-  <p class="web-online" style="margin:.8em 0 0;font-size:.95rem">🌐 Versión online (GitHub Pages): <a href="https://jc-csl.github.io/ssh/" style="color:#f3b183;font-weight:700">jc-csl.github.io/ssh</a></p>
+  <p class="web-online" style="margin:.8em 0 0;font-size:.95rem">🌐 Versión online (GitHub Pages): <a href="https://jc-csl.github.io/SSH_VPN_apuntes/" style="color:#f3b183;font-weight:700">jc-csl.github.io/SSH_VPN_apuntes</a></p>
     <p class="web-online" style="margin:.6em 0 0;font-size:.95rem">💾 Para tenerla en tu disco y usarla sin conexión, clona el repositorio:</p>
-    <div class="codewrap" style="max-width:720px"><pre class="sh" style="border:1px solid rgba(255,255,255,.2)"><code>git clone https://github.com/jc-csl/ssh.git   # después abre ssh/index.html</code></pre></div>
+    <div class="codewrap" style="max-width:720px"><pre class="sh" style="border:1px solid rgba(255,255,255,.2)"><code>git clone https://github.com/jc-csl/SSH_VPN_apuntes.git  # después abre SSH_VPN_apuntes/index.html</code></pre></div>
     <div class="ia-decl"><img src="img/ia-verde.png" alt="Semáforo de uso de IA: verde, permitido" width="149" height="200"><div><b>Declaración de uso de IA</b> · Guía de uso de la IA en el aula, Centro San Luis (nivel verde). Este material es una adaptación de los apuntes del autor; se ha utilizado IA para la redacción de los ejercicios, el formateo, los esquemas interactivos y el simulador, con revisión y validación del profesorado.</div></div>
   </div>
 </section>
@@ -392,7 +392,8 @@ pre .g{color:#ff9e64;font-weight:600}
     <a href="#u5"><b>5</b><span>Archivos y aplicaciones</span><small>scp, sftp, rsync, sshfs, X11</small></a>
     <a href="#u6"><b>6</b><span>Túneles</span><small>-L, -R, -D, tsocks, -J (bastión)</small></a>
     <a href="#u7"><b>7</b><span>2FA y VPN</span><small>Google Authenticator, sshuttle, -w tun</small></a>
-    <a href="#u8"><b>8</b><span>Referencia</span><small>Chuleta, errores frecuentes, glosario</small></a>
+    <a href="#u8"><b>8</b><span>VPN con WireGuard</span><small>Claves, AllowedIPs, split tunnel, Docker, site-to-site</small></a>
+    <a href="#u9"><b>9</b><span>Referencia</span><small>Chuleta, errores frecuentes, glosario</small></a>
   </div>
   <p style="margin-top:1em;color:var(--muted)">Modo presentación: <kbd>P</kbd> para entrar, <kbd>←</kbd> <kbd>→</kbd> para avanzar, <kbd>Esc</kbd> para salir, <kbd>F</kbd> pantalla completa. <kbd>S</kbd> abre o cierra la solución de la diapositiva actual.</p>
 </section>
@@ -464,6 +465,7 @@ ssh alumno@192.168.8.105          # comando (lo que escribes)
         <tr><td>Transferir archivos</td><td><code>scp</code>, <code>sftp</code>, <code>rsync</code>, <code>sshfs</code></td><td><a href="#u5">5</a></td></tr>
         <tr><td>Asegurar otros servicios (tunneling)</td><td><code>ssh -L / -R / -D / -J</code></td><td><a href="#u6">6</a></td></tr>
         <tr><td>Crear una VPN</td><td><code>sshuttle</code>, <code>ssh -w</code></td><td><a href="#u7">7</a></td></tr>
+        <tr><td>VPN dedicada (no es SSH)</td><td>WireGuard</td><td><a href="#u8">8</a></td></tr>
       </table></div>
     </div>
     <div class="stack">
@@ -1849,19 +1851,524 @@ curl ifconfig.me
 </section>
 
 <!-- ═════════════════════════════ UNIDAD 8 ═════════════════════════════ -->
-<section class="slide unit-cover" id="u8" data-title="Unidad 8 · Referencia" data-unit="8">
+<section class="slide unit-cover" id="u8" data-title="Unidad 8 · VPN con WireGuard" data-unit="8">
   <div class="num">08</div>
   <div>
     <span class="kicker">Unidad 8</span>
+    <h2>VPN con WireGuard</h2>
+    <p class="lead">La VPN moderna de Linux: pocas líneas de configuración, claves como las de SSH y un túnel UDP rápido. Del primer túnel a unir dos sedes.</p>
+    <ul><li>Claves, <code>wg0.conf</code> y <code>AllowedIPs</code></li><li>Cliente-servidor y split tunnel</li><li>Servidor con Docker</li><li>Site-to-site entre dos redes</li></ul>
+  </div>
+</section>
+
+<section class="slide" id="s8-0" data-title="Qué es WireGuard">
+  <span class="kicker">8.0 · WireGuard</span>
+  <h2>Qué es WireGuard</h2>
+  <div class="cols">
+    <div class="prose">
+      <p>WireGuard crea una <b>interfaz de red</b> (<code>wg0</code>) con su propia IP. Lo que se envía por ella viaja <b>cifrado dentro de UDP</b> (puerto típico <code>51820</code>) hasta el otro extremo. Es una VPN de <b>capa 3</b>: lleva todo IP (TCP, UDP, ping), no solo una aplicación.</p>
+      <ul>
+        <li><b>Claves como en SSH:</b> cada equipo tiene un par de claves (privada y pública). Se identifica a cada extremo por su <b>clave pública</b>: no hay usuarios ni contraseñas.</li>
+        <li><b>Peers, no cliente y servidor:</b> el protocolo es simétrico. Llamamos "servidor" al extremo con IP pública fija y puerto abierto, y "cliente" al que inicia la conexión.</li>
+        <li><b>Silencioso:</b> si no conoce tu clave no responde nada, así que un escáner no ve el puerto.</li>
+        <li><b>En el kernel de Linux</b> desde la 5.6: rápido y con poco código. Herramientas: <code>wg</code> y <code>wg-quick</code> (paquete <code>wireguard-tools</code>).</li>
+      </ul>
+    </div>
+    <div class="stack">
+      <pre class="txt"><code>   PC (cliente)                       VPS (servidor)
+ ┌──────────────┐   UDP 51820    ┌──────────────┐
+ │ wg0 10.8.0.2 │════cifrado════►│ wg0 10.8.0.1 │──► red de la empresa
+ └──────────────┘                └──────────────┘    o Internet
+   eth0: IP del aula               eth0: IP pública</code></pre>
+      <div class="tw"><table>
+        <tr><th></th><th>SSH <code>-w</code> / sshuttle</th><th>WireGuard</th></tr>
+        <tr><td>Transporte</td><td>TCP (SSH)</td><td>UDP: sin "TCP dentro de TCP"</td></tr>
+        <tr><td>Configuración</td><td>Comandos sueltos</td><td>Un fichero por interfaz</td></tr>
+        <tr><td>Si cambia tu IP</td><td>Se corta</td><td>Sigue (roaming)</td></tr>
+        <tr><td>Arranque con el sistema</td><td>A mano</td><td><code>systemctl enable wg-quick@wg0</code></td></tr>
+      </table></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s8-1" data-title="Claves y wg0.conf">
+  <span class="kicker">8.1 · Claves y configuración</span>
+  <h2>Claves y <code>/etc/wireguard/wg0.conf</code></h2>
+  <div class="cols">
+    <div class="prose">
+      <div class="codewrap"><pre class="sh"><code>sudo apt install wireguard        # instala también wireguard-tools
+wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key
+sudo chmod 600 /etc/wireguard/private.key   # tee la crea con 644</code></pre></div>
+      <p><code>wg genkey</code> crea la privada, <code>wg pubkey</code> calcula la pública a partir de ella. La <b>privada no sale del equipo</b>. La <b>pública</b> se copia al <code>[Peer]</code> del otro extremo.</p>
+      <div class="tw"><table>
+        <tr><th>Sección</th><th>Clave</th><th>Qué es</th></tr>
+        <tr><td rowspan="3"><code>[Interface]</code><br><small>este equipo</small></td><td><code>Address</code></td><td>IP de <code>wg0</code> y su red (<code>10.8.0.1/24</code>)</td></tr>
+        <tr><td><code>PrivateKey</code></td><td>Mi clave privada</td></tr>
+        <tr><td><code>ListenPort</code></td><td>Puerto UDP donde escucho (en el servidor)</td></tr>
+        <tr><td rowspan="4"><code>[Peer]</code><br><small>el otro extremo</small></td><td><code>PublicKey</code></td><td>Su clave pública</td></tr>
+        <tr><td><code>Endpoint</code></td><td>Dónde está: <code>IP_o_nombre:puerto</code> (en el cliente)</td></tr>
+        <tr><td><code>AllowedIPs</code></td><td>Qué IP van por este peer (diapositiva siguiente)</td></tr>
+        <tr><td><code>PersistentKeepalive</code></td><td>Un paquete cada N s para mantener abierto el NAT</td></tr>
+      </table></div>
+    </div>
+    <div class="stack">
+      <pre class="txt"><code># VPS: /etc/wireguard/wg0.conf
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = &lt;privada del VPS&gt;
+
+[Peer]                      # el PC
+PublicKey = &lt;pública del PC&gt;
+AllowedIPs = 10.8.0.2/32</code></pre>
+      <pre class="txt"><code># PC: /etc/wireguard/wg0.conf
+[Interface]
+Address = 10.8.0.2/24
+PrivateKey = &lt;privada del PC&gt;
+
+[Peer]                      # el VPS
+PublicKey = &lt;pública del VPS&gt;
+Endpoint = 203.0.113.10:51820
+AllowedIPs = 10.8.0.0/24
+PersistentKeepalive = 25</code></pre>
+      <div class="callout warn"><b>Permisos:</b> el <code>.conf</code> lleva la clave privada. Déjalo en <code>600</code> (si no, <code>wg-quick</code> avisa <i>"is world accessible"</i>) o genera con <code>umask 077</code>.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s8-2" data-title="AllowedIPs y split tunnel">
+  <span class="kicker">8.2 · AllowedIPs</span>
+  <h2><code>AllowedIPs</code>: el mismo campo, dos funciones</h2>
+  <div class="cols">
+    <div class="prose">
+      <p>WireGuard <b>enruta por clave</b> (<i>cryptokey routing</i>). En cada <code>[Peer]</code>, <code>AllowedIPs</code> sirve para dos cosas:</p>
+      <ol>
+        <li><b>Al enviar</b>: los paquetes hacia esas IP se cifran para ese peer. <code>wg-quick</code> además crea las <b>rutas</b> por <code>wg0</code>.</li>
+        <li><b>Al recibir</b>: solo se acepta de ese peer un paquete cuya <b>IP de origen</b> esté en la lista. Lo demás se descarta.</li>
+      </ol>
+      <div class="tw"><table>
+        <tr><th>En el…</th><th>AllowedIPs del peer</th><th>Significa</th></tr>
+        <tr><td><b>Servidor</b> (peer = cada cliente)</td><td><code>10.8.0.2/32</code></td><td>"De este cliente solo acepto su IP del túnel, y las respuestas a 10.8.0.2 van a él". Una /32 por cliente.</td></tr>
+        <tr><td><b>Cliente</b> · split tunnel</td><td><code>10.8.0.0/24, 10.20.0.0/24</code></td><td>Solo la VPN y la red de la empresa van por el túnel. Internet sigue saliendo por tu router.</td></tr>
+        <tr><td><b>Cliente</b> · túnel completo</td><td><code>0.0.0.0/0</code></td><td>Todo va por el túnel: Internet te ve con la IP del servidor.</td></tr>
+      </table></div>
+    </div>
+    <div class="stack">
+      <div class="codewrap"><pre class="sh"><code>ip route get 10.20.0.30          # ¿por dónde iría?
+│ 10.20.0.30 dev wg0 src 10.8.0.2
+ip route get 8.8.8.8
+│ 8.8.8.8 via 192.168.8.1 dev eth0     # split: Internet, por el aula
+│ 8.8.8.8 dev wg0 table 51820          # completo: por el túnel</code></pre></div>
+      <div class="callout copper"><b>Si el servidor reenvía</b> (para llegar a su LAN o a Internet) necesita <code>net.ipv4.ip_forward=1</code>. Para Internet necesita además <b>NAT</b>: <code>iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE</code>, normalmente en <code>PostUp</code>/<code>PostDown</code> del <code>wg0.conf</code>.</div>
+      <div class="callout"><b>Persistente:</b> <code>sysctl -w</code> se pierde al reiniciar. Guárdalo en <code>/etc/sysctl.d/99-wireguard.conf</code> y aplícalo con <code>sudo sysctl -p ese_fichero</code>.</div>
+      <div class="callout warn"><b>Túnel completo y DNS:</b> si el <code>.conf</code> lleva <code>DNS = …</code>, <code>wg-quick</code> necesita <code>resolvconf</code> (<code>sudo apt install openresolv</code>).</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s8-3" data-title="Arrancar y comprobar">
+  <span class="kicker">8.3 · Arrancar y comprobar</span>
+  <h2>Levantar el túnel y saber si funciona</h2>
+  <div class="cols">
+    <div class="codewrap"><pre class="sh"><code>sudo wg-quick up wg0              # levantar (lee /etc/wireguard/wg0.conf)
+sudo wg-quick down wg0            # bajar (hazlo antes de cambiar el .conf)
+sudo systemctl enable --now wg-quick@wg0   # servidor: arrancar ahora y al iniciar
+sudo wg show                      # estado: peers, handshake, tráfico
+│ peer: zA3…=
+│   endpoint: 203.0.113.10:51820
+│   allowed ips: 10.8.0.0/24
+│   latest handshake: 12 seconds ago
+│   transfer: 1.20 KiB received, 2.05 KiB sent
+ip a show wg0                     # IP de la interfaz
+ping 10.8.0.1                     # el otro extremo del túnel</code></pre></div>
+    <div class="tw"><table>
+      <tr><th>Síntoma</th><th>Mira…</th></tr>
+      <tr><td>Sin <i>latest handshake</i></td><td>Claves cruzadas (cada <code>[Peer]</code> lleva la <b>pública del otro</b>), <code>Endpoint</code> y puerto, y que el puerto <b>UDP</b> esté abierto o redirigido.</td></tr>
+      <tr><td>Hay handshake pero no hay ping</td><td><code>AllowedIPs</code>: ¿el origen está en la lista del otro lado? ¿La IP está en la tuya?</td></tr>
+      <tr><td>Llego al servidor pero no a su red ni a Internet</td><td><code>ip_forward</code> y NAT (o ruta de vuelta) en el servidor.</td></tr>
+      <tr><td>El servidor no llega al cliente</td><td>El cliente, detrás de NAT, debe hablar primero (o usar <code>PersistentKeepalive</code>).</td></tr>
+      <tr><td><code>resolvconf: command not found</code></td><td>El <code>.conf</code> tiene <code>DNS</code>: instala <code>openresolv</code>.</td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-wg-cs" data-title="WireGuard cliente-servidor" data-level="2">
+  <span class="kicker">8.4</span>
+  <h2>Tu primer túnel WireGuard: PC ⇄ VPS</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Tienes un VPS en Internet (<code>vps-vpn</code>, <code>203.0.113.10</code>, atajo <code>ssh vps</code>). Quieres una red privada <code>10.8.0.0/24</code> entre tu PC (<code>10.8.0.2</code>) y el VPS (<code>10.8.0.1</code>).</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Instala WireGuard en los dos equipos y genera en cada uno su par de claves (privada en <code>600</code>).</li>
+        <li><b>VPS:</b> <code>wg0.conf</code> con <code>Address 10.8.0.1/24</code>, <code>ListenPort 51820</code> y un <code>[Peer]</code> para el PC con <code>AllowedIPs = 10.8.0.2/32</code>. Arráncalo con <code>systemctl enable --now</code>.</li>
+        <li><b>PC:</b> <code>wg0.conf</code> con <code>Address 10.8.0.2/24</code> y el VPS como peer (<code>Endpoint</code>, <code>AllowedIPs = 10.8.0.0/24</code>, <code>PersistentKeepalive = 25</code>). Levántalo con <code>wg-quick</code>.</li>
+        <li>Comprueba en los dos lados: <code>sudo wg show</code> (handshake), <code>ip a</code> (IP del túnel) y <code>ping</code> en los dos sentidos.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo apt install wireguard</code><code>wg genkey | wg pubkey</code><code>sudo nano</code><code>wg-quick up</code><code>systemctl enable --now</code><code>wg show</code><code>ip a</code><code>ping</code></div>
+    </div>
+    <div class="stack">
+      <div class="callout"><b>Intercambiar las públicas:</b> cópialas de la terminal (el laboratorio permite pegar en <code>nano</code>), o pásalas con ssh: <code>sudo cat /etc/wireguard/public.key | ssh vps "cat &gt; pc.pub"</code>.</div>
+      <div class="callout warn"><b>¿Por qué <code>/32</code> en el servidor y <code>/24</code> en el cliente?</b> El servidor solo acepta del PC su IP; el PC manda por el túnel toda la red de la VPN.</div>
+    </div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code># PC: instalar y generar claves
+sudo apt install wireguard
+wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key
+sudo chmod 600 /etc/wireguard/private.key
+sudo cat /etc/wireguard/public.key | ssh vps "cat &gt; pc.pub"   # la pública del PC, al VPS
+# VPS
+ssh vps
+sudo apt install wireguard
+wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key
+sudo chmod 600 /etc/wireguard/private.key
+sudo tee /etc/wireguard/wg0.conf &lt;&lt; EOF
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = $(sudo cat /etc/wireguard/private.key)
+
+[Peer]
+# pc-aula
+PublicKey = $(cat pc.pub)
+AllowedIPs = 10.8.0.2/32
+EOF
+sudo chmod 600 /etc/wireguard/wg0.conf
+sudo systemctl enable --now wg-quick@wg0
+sudo wg show                       # aún sin handshake: el PC no ha hablado
+ip a show wg0
+│ inet 10.8.0.1/24 scope global wg0
+exit
+# PC
+sudo tee /etc/wireguard/wg0.conf &lt;&lt; EOF
+[Interface]
+Address = 10.8.0.2/24
+PrivateKey = $(sudo cat /etc/wireguard/private.key)
+
+[Peer]
+PublicKey = $(ssh vps "sudo cat /etc/wireguard/public.key")
+Endpoint = 203.0.113.10:51820
+AllowedIPs = 10.8.0.0/24
+PersistentKeepalive = 25
+EOF
+sudo chmod 600 /etc/wireguard/wg0.conf
+sudo wg-quick up wg0
+sudo wg show
+│ latest handshake: 1 second ago
+ip a show wg0
+│ inet 10.8.0.2/24 scope global wg0
+ping -c 3 10.8.0.1
+ssh vps "ping -c 3 10.8.0.2"
+ssh vps "sudo wg show"
+│ endpoint: 83.45.120.17:40359       # el VPS ve la IP pública del aula (NAT)</code></pre></div>
+  </details>
+</section>
+
+<section class="slide ex" id="e-wg-split" data-title="AllowedIPs: split y túnel completo" data-level="3">
+  <span class="kicker">8.5</span>
+  <h2><code>AllowedIPs</code>: split tunnel y túnel completo</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> El túnel PC ⇄ VPS ya funciona. Detrás del VPS (<code>eth1</code>, <code>10.20.0.1</code>) está la red de la empresa <code>10.20.0.0/24</code>, con un NAS web en <code>10.20.0.30</code>. Quieres llegar al NAS sin desviar tu navegación (<b>split tunnel</b>) y probar también el <b>túnel completo</b>.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Comprueba con <code>ip route get</code> y <code>curl</code> que hoy el NAS no es accesible.</li>
+        <li><b>Split:</b> añade <code>10.20.0.0/24</code> a las <code>AllowedIPs</code> del PC y reinicia el túnel. Si aún no llegas, activa en el VPS el reenvío <b>de forma persistente</b>.</li>
+        <li>Comprueba que llegas al NAS y que <code>curl ifconfig.me</code> sigue dando la IP del aula.</li>
+        <li><b>Completo:</b> pon <code>AllowedIPs = 0.0.0.0/0</code>. Para que salgas a Internet, añade al <code>wg0.conf</code> del VPS el MASQUERADE en <code>PostUp</code> y <code>PostDown</code>. Comprueba que Internet te ve con la IP del VPS.</li>
+        <li>Vuelve a dejar el PC en split tunnel. ¿Has tocado las <code>AllowedIPs</code> del servidor?</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ip route get</code><code>sudo nano</code><code>wg-quick down / up</code><code>sysctl -p</code><code>iptables -t nat</code><code>systemctl restart</code><code>curl</code></div>
+    </div>
+    <div class="stack">
+      <div class="callout"><b>El NAS contesta</b> a su puerta de enlace, que es el VPS (<code>10.20.0.1</code>): por eso aquí no hace falta NAT hacia la LAN. Hacia Internet sí, porque nadie sabe volver a <code>10.8.0.2</code>.</div>
+      <div class="callout warn"><b>Cambia el <code>.conf</code> con el túnel bajado</b>, o haz <code>down</code> y <code>up</code> después: <code>wg-quick</code> solo lee el fichero al levantar.</div>
+    </div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ip route get 10.20.0.30
+│ 10.20.0.30 via 192.168.8.1 dev eth0 src 192.168.8.230   # por el aula: no llega
+curl 10.20.0.30                    # timeout
+# split tunnel: AllowedIPs = 10.8.0.0/24, 10.20.0.0/24
+sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.8.0.0/24, 10.20.0.0/24|' /etc/wireguard/wg0.conf
+sudo wg-quick down wg0
+sudo wg-quick up wg0
+│ [#] ip -4 route add 10.20.0.0/24 dev wg0
+ip route get 10.20.0.30
+│ 10.20.0.30 dev wg0 src 10.8.0.2
+curl 10.20.0.30                    # timeout: el VPS no reenvía (ip_forward = 0)
+ssh vps
+echo 'net.ipv4.ip_forward=1' | sudo tee /etc/sysctl.d/99-wireguard.conf
+sudo sysctl -p /etc/sysctl.d/99-wireguard.conf
+exit
+curl 10.20.0.30
+│ &lt;h1&gt;NAS de la empresa · 10.20.0.30&lt;/h1&gt;
+curl ifconfig.me
+│ 83.45.120.17                     # Internet sigue saliendo por el aula
+# túnel completo
+sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 0.0.0.0/0|' /etc/wireguard/wg0.conf
+sudo wg-quick down wg0
+sudo wg-quick up wg0
+ip route get 8.8.8.8
+│ 8.8.8.8 dev wg0 table 51820 src 10.8.0.2
+curl ifconfig.me                   # timeout: falta NAT en el VPS
+ssh vps
+sudo nano /etc/wireguard/wg0.conf  # en [Interface]:
+│ PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE
+│ PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE
+sudo systemctl restart wg-quick@wg0
+sudo iptables -t nat -L POSTROUTING -n -v
+exit
+curl ifconfig.me
+│ 203.0.113.10                     # la IP del VPS
+# de vuelta a split (en el VPS, AllowedIPs = 10.8.0.2/32 no cambia nunca)
+sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.8.0.0/24, 10.20.0.0/24|' /etc/wireguard/wg0.conf
+sudo wg-quick down wg0
+sudo wg-quick up wg0</code></pre></div>
+  </details>
+</section>
+
+<section class="slide" id="s8-6" data-title="WireGuard con Docker">
+  <span class="kicker">8.6 · Docker</span>
+  <h2>Servidor WireGuard en un contenedor</h2>
+  <div class="cols">
+    <div class="prose">
+      <p>La imagen <code>lscr.io/linuxserver/wireguard</code> monta el servidor y <b>genera las claves y las configuraciones de los clientes</b>, incluido un <b>QR</b> para la app del móvil.</p>
+      <div class="tw"><table>
+        <tr><th>En <code>compose.yaml</code></th><th>Para qué</th></tr>
+        <tr><td><code>cap_add: NET_ADMIN</code></td><td>Que el contenedor pueda crear <code>wg0</code> y sus rutas. Sin él: <i>Operation not permitted</i>.</td></tr>
+        <tr><td><code>51820:51820/udp</code></td><td>Publicar el puerto <b>UDP</b>. Sin <code>/udp</code> Docker publica TCP y no hay handshake.</td></tr>
+        <tr><td><code>SERVERURL</code>, <code>SERVERPORT</code></td><td>El <code>Endpoint</code> que se escribe en los clientes (IP pública o DNS).</td></tr>
+        <tr><td><code>PEERS=pc,movil</code></td><td>Un cliente por nombre: <code>config/peer_pc/peer_pc.conf</code>.</td></tr>
+        <tr><td><code>ALLOWEDIPS</code>, <code>INTERNAL_SUBNET</code></td><td>Las <code>AllowedIPs</code> de los clientes y la red del túnel (10.13.13.0/24).</td></tr>
+        <tr><td><code>./config:/config</code></td><td>Claves y <code>.conf</code> en el host: sobreviven al contenedor.</td></tr>
+      </table></div>
+    </div>
+    <div class="stack">
+      <div class="codewrap"><pre class="sh"><code>sudo apt install docker.io docker-compose-v2
+mkdir ~/wireguard &amp;&amp; cd ~/wireguard
+nano compose.yaml
+sudo docker compose up -d
+sudo docker compose logs           # QR y avisos
+sudo docker exec wireguard wg show # wg dentro del contenedor
+sudo docker exec -it wireguard /app/show-peer pc   # QR otra vez
+cat config/peer_pc/peer_pc.conf    # llévalo al cliente</code></pre></div>
+      <div class="callout"><b>NAT incluido:</b> el contenedor ya activa el reenvío y el MASQUERADE (<code>PostUp</code> de su <code>wg0.conf</code>). Por defecto los clientes van en túnel completo.</div>
+      <div class="callout warn"><b>Ojo con las redes de Docker</b> (<code>172.17.0.0/16</code>, <code>172.18…</code>): no las mezcles con redes que quieras alcanzar por la VPN.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-wg-docker" data-title="WireGuard con Docker" data-level="2">
+  <span class="kicker">8.7</span>
+  <h2>Servidor WireGuard con Docker</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> En el VPS (<code>ssh vps</code>) no quieres instalar WireGuard en el sistema: lo vas a desplegar con Docker Compose y conectar tu PC con la configuración que genere el contenedor.</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Instala <code>docker.io</code> y <code>docker-compose-v2</code> en el VPS.</li>
+        <li>Crea <code>~/wireguard/compose.yaml</code> con la imagen de linuxserver: <code>NET_ADMIN</code>, <code>51820/udp</code>, <code>SERVERURL=203.0.113.10</code>, <code>PEERS=pc</code>, <code>ALLOWEDIPS=0.0.0.0/0</code>.</li>
+        <li>Levántalo y revisa los logs. Localiza <code>config/peer_pc/peer_pc.conf</code>.</li>
+        <li>Lleva ese fichero a <code>/etc/wireguard/wg0.conf</code> del PC y levanta el túnel. Arregla lo que pida.</li>
+        <li>Comprueba <code>ping 10.13.13.1</code>, <code>curl ifconfig.me</code> y el handshake dentro del contenedor.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>sudo apt install</code><code>nano compose.yaml</code><code>docker compose up -d</code><code>docker compose logs</code><code>docker exec</code><code>wg-quick up</code></div>
+    </div>
+    <div class="stack">
+      <pre class="txt"><code>services:
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: wireguard
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Europe/Madrid
+      - SERVERURL=203.0.113.10
+      - SERVERPORT=51820
+      - PEERS=pc
+      - PEERDNS=auto
+      - INTERNAL_SUBNET=10.13.13.0
+      - ALLOWEDIPS=0.0.0.0/0
+    volumes:
+      - ./config:/config
+      - /lib/modules:/lib/modules
+    ports:
+      - 51820:51820/udp
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    restart: unless-stopped</code></pre>
+      <div class="callout warn"><b>YAML:</b> sangría con <b>espacios</b>, nunca tabuladores.</div>
+    </div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh vps
+sudo apt install docker.io docker-compose-v2
+mkdir ~/wireguard
+cd ~/wireguard
+nano compose.yaml                  # el de la derecha
+sudo docker compose up -d
+│ ✔ Container wireguard  Started
+sudo docker compose ps
+sudo docker compose logs
+│ **** Server mode is selected ****
+│ PEER pc QR code (conf file is saved under /config/peer_pc):
+ls config
+│ peer_pc/  server/  wg_confs/
+sudo docker exec wireguard wg show
+exit
+ssh vps "cat wireguard/config/peer_pc/peer_pc.conf" | sudo tee /etc/wireguard/wg0.conf
+sudo chmod 600 /etc/wireguard/wg0.conf
+sudo wg-quick up wg0
+│ /usr/bin/wg-quick: line 32: resolvconf: command not found   # el .conf trae DNS = 10.13.13.1
+sudo apt install openresolv
+sudo wg-quick up wg0
+ping -c 3 10.13.13.1
+curl ifconfig.me
+│ 203.0.113.10
+ssh vps "sudo docker exec wireguard wg show"
+│ latest handshake: 1 second ago</code></pre></div>
+  </details>
+</section>
+
+<section class="slide" id="s8-8" data-title="Site-to-site">
+  <span class="kicker">8.8 · Site-to-site</span>
+  <h2>Site-to-site: unir dos redes con WireGuard</h2>
+  <div class="cols">
+    <div class="prose">
+      <p>Una <b>pasarela</b> en cada sede (una Raspberry Pi, una VM…) levanta el túnel. Los equipos de cada LAN llegan a la otra sede <b>sin instalar nada</b>: solo necesitan saber que esa red está detrás de su pasarela.</p>
+      <pre class="txt"><code>  Sede A 192.168.1.0/24                        Sede B 172.26.44.0/24
+ PC .50 ─► Raspberry .250 ── router A ══ Internet ══ router B ── VM .99 ─► intranet .20
+           wgA 10.0.0.1/30   :18820→51820         :18026→51820  wgB 10.0.0.2/30</code></pre>
+      <ul>
+        <li><b>AllowedIPs</b> de cada peer = <b>LAN de la otra sede</b> + red del túnel (<code>/30</code>, dos IP). <b>Nunca</b> <code>0.0.0.0/0</code>: Internet debe seguir saliendo por cada sede.</li>
+        <li><b>Endpoint</b> = nombre <b>DDNS</b> de la otra sede y el <b>puerto externo</b> de su router, que lo redirige (UDP) a la pasarela.</li>
+        <li>Las pasarelas <b>reenvían</b> (<code>PreUp = sysctl -w net.ipv4.ip_forward=1</code>) y hacen <b>MASQUERADE</b> por su interfaz LAN, así los equipos de destino responden a su pasarela.</li>
+        <li><b>Redes que no se solapen</b> (dos 192.168.1.0/24 no se pueden unir), y cuidado con las de Docker (172.17…).</li>
+      </ul>
+    </div>
+    <div class="stack">
+      <pre class="txt"><code># Sede A: /etc/wireguard/wgA.conf
+[Interface]
+Address = 10.0.0.1/30
+ListenPort = 51820
+PostUp = wg set %i private-key /etc/wireguard/host-a.key
+PreUp = sysctl -w net.ipv4.ip_forward=1
+PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE
+
+[Peer]
+PublicKey = &lt;host-b.pub&gt;
+Endpoint = sede-b.ddns.net:18026
+AllowedIPs = 172.26.44.0/24, 10.0.0.0/30
+PersistentKeepalive = 25</code></pre>
+      <div class="callout"><b>Equipos de la LAN:</b> ruta a la otra sede por la pasarela. Linux: <code>sudo ip route add 172.26.44.0/24 via 192.168.1.250</code>. Windows: <code>route -p add 172.26.44.0 mask 255.255.255.0 192.168.1.250</code> (<code>-p</code> = persistente). O, mejor, la ruta en el router de la sede.</div>
+      <div class="callout copper"><b><code>%i</code></b> es el nombre de la interfaz. <code>wg set %i private-key fichero</code> lee la clave de un fichero en vez de escribirla en el <code>.conf</code>.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide ex" id="e-wg-s2s" data-title="Site-to-site con WireGuard" data-level="3">
+  <span class="kicker">8.9</span>
+  <h2>Unir la sede A y la sede B</h2>
+  <div class="cols wide-l">
+    <div class="prose">
+      <p class="sit"><b>Situación.</b> Estás en un PC de la sede A (<code>192.168.1.50</code>). La pasarela de A es una Raspberry Pi (<code>ssh sede-a</code>, 192.168.1.250); la de B, una VM Ubuntu en Proxmox (<code>ssh sede-b</code>, 172.26.44.99). Los routers ya redirigen <code>sede-a.ddns.net:18820/udp</code> y <code>sede-b.ddns.net:18026/udp</code> al <code>51820</code> de cada pasarela. Quieres abrir desde tu PC la intranet de B (<code>172.26.44.20</code>).</p>
+      <h3>Tareas</h3>
+      <ol class="goal">
+        <li>Mira las interfaces de las dos pasarelas (<code>ip -c a</code>), instala WireGuard y genera <code>host-a.key</code>/<code>.pub</code> y <code>host-b.key</code>/<code>.pub</code> (claves en <code>600</code>).</li>
+        <li>Escribe <code>wgA.conf</code> (10.0.0.1/30) y <code>wgB.conf</code> (10.0.0.2/30) como en la diapositiva anterior, con la <b>interfaz LAN correcta</b> de cada una en el MASQUERADE.</li>
+        <li>Habilita y arranca <code>wg-quick@wgA</code> y <code>wg-quick@wgB</code>. Comprueba <code>wg show</code> y <code>ip r get</code> en las pasarelas, y haz ping desde B a tu PC.</li>
+        <li>En tu PC, añade la ruta a <code>172.26.44.0/24</code> por la Raspberry y abre la intranet. Comprueba que Internet sigue saliendo por tu sede.</li>
+        <li>Reinicia una pasarela y verifica que el túnel vuelve solo.</li>
+      </ol>
+      <div class="cmds"><span>Comandos</span><code>ip -c a</code><code>wg genkey</code><code>sudo nano</code><code>systemctl enable --now</code><code>wg show</code><code>ip r get</code><code>ip route add</code><code>sudo reboot</code></div>
+    </div>
+    <div class="stack">
+      <div class="callout warn"><b>Endpoint = puerto externo</b> del router de la otra sede (18026 o 18820), no el 51820 de la pasarela.</div>
+      <div class="callout"><b>Sin la ruta en tu PC</b>, los paquetes a 172.26.44.0/24 se van al router de la sede (tu puerta de enlace), que no sabe nada del túnel.</div>
+    </div>
+  </div>
+  <details class="sol"><summary>Solución</summary>
+<div class="codewrap"><pre class="sh"><code>ssh sede-a "ip -c a"               # eth0 192.168.1.250
+ssh sede-b "ip -c a"               # ens18 172.26.44.99  (¡no es eth0!)
+ssh sede-a "sudo apt install -y wireguard"
+ssh sede-b "sudo apt install -y wireguard"
+ssh sede-a "wg genkey | sudo tee /etc/wireguard/host-a.key | wg pubkey | sudo tee /etc/wireguard/host-a.pub"
+ssh sede-b "wg genkey | sudo tee /etc/wireguard/host-b.key | wg pubkey | sudo tee /etc/wireguard/host-b.pub"
+ssh sede-a "sudo chmod 600 /etc/wireguard/host-a.key"
+ssh sede-b "sudo chmod 600 /etc/wireguard/host-b.key"
+ssh sede-a "sudo tee /etc/wireguard/wgA.conf" &lt;&lt; EOF
+[Interface]
+Address = 10.0.0.1/30
+ListenPort = 51820
+PostUp = wg set %i private-key /etc/wireguard/host-a.key
+PreUp = sysctl -w net.ipv4.ip_forward=1
+PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE
+
+[Peer]
+PublicKey = $(ssh sede-b "sudo cat /etc/wireguard/host-b.pub")
+Endpoint = sede-b.ddns.net:18026
+AllowedIPs = 172.26.44.0/24, 10.0.0.0/30
+PersistentKeepalive = 25
+EOF
+ssh sede-b "sudo tee /etc/wireguard/wgB.conf" &lt;&lt; EOF
+[Interface]
+Address = 10.0.0.2/30
+ListenPort = 51820
+PostUp = wg set %i private-key /etc/wireguard/host-b.key
+PreUp = sysctl -w net.ipv4.ip_forward=1
+PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o ens18 -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o ens18 -j MASQUERADE
+
+[Peer]
+PublicKey = $(ssh sede-a "sudo cat /etc/wireguard/host-a.pub")
+Endpoint = sede-a.ddns.net:18820
+AllowedIPs = 192.168.1.0/24, 10.0.0.0/30
+PersistentKeepalive = 25
+EOF
+ssh sede-a "sudo chmod 600 /etc/wireguard/wgA.conf &amp;&amp; sudo systemctl enable --now wg-quick@wgA"
+ssh sede-b "sudo chmod 600 /etc/wireguard/wgB.conf &amp;&amp; sudo systemctl enable --now wg-quick@wgB"
+ssh sede-a "sudo wg show"
+│ endpoint: 198.51.100.70:18026
+│ latest handshake: 1 second ago
+ssh sede-b "ip r get 192.168.1.50"
+│ 192.168.1.50 dev wgB src 10.0.0.2
+ssh sede-b "ping -c 3 192.168.1.50"
+# PC de la sede A
+curl 172.26.44.20                  # timeout: tu PC no sabe que está tras la Raspberry
+sudo ip route add 172.26.44.0/24 via 192.168.1.250
+ip route get 172.26.44.20
+│ 172.26.44.20 via 192.168.1.250 dev eth0 src 192.168.1.50
+curl 172.26.44.20
+│ &lt;h1&gt;Intranet de la sede B · 172.26.44.20&lt;/h1&gt;
+curl ifconfig.me
+│ 198.51.100.20                    # Internet sigue saliendo por la sede A
+ssh sede-b "sudo reboot"
+ssh sede-b "sudo wg show"          # wg-quick@wgB ha arrancado solo
+curl 172.26.44.20</code></pre></div>
+  </details>
+</section>
+
+<!-- ═════════════════════════════ UNIDAD 9 ═════════════════════════════ -->
+<section class="slide unit-cover" id="u9" data-title="Unidad 9 · Referencia" data-unit="9">
+  <div class="num">09</div>
+  <div>
+    <span class="kicker">Unidad 9</span>
     <h2>Referencia</h2>
     <p class="lead">Para tener a mano: chuleta de comandos, errores típicos y glosario.</p>
     <ul><li>Chuleta</li><li>Errores frecuentes y su solución</li><li>Matices importantes</li><li>Glosario con buscador</li></ul>
   </div>
 </section>
 
-<section class="slide" id="s8-1" data-title="Chuleta">
-  <span class="kicker">8.1</span>
-  <h2>Chuleta de SSH</h2>
+<section class="slide" id="s9-1" data-title="Chuleta">
+  <span class="kicker">9.1</span>
+  <h2>Chuleta de SSH y WireGuard</h2>
   <div class="cols">
     <div class="tw"><table class="cmd">
       <tr><th>Quiero…</th><th>Comando</th></tr>
@@ -1874,6 +2381,8 @@ curl ifconfig.me
       <tr><td>Copiar</td><td><code>scp [-r] origen equipo:ruta</code></td></tr>
       <tr><td>Sincronizar</td><td><code>rsync -avz --delete orig/ equipo:dest/</code></td></tr>
       <tr><td>Montar</td><td><code>sshfs equipo:ruta carpeta</code> · <code>fusermount3 -u carpeta</code></td></tr>
+      <tr><td>Claves WireGuard</td><td><code>wg genkey | sudo tee private.key | wg pubkey | sudo tee public.key</code></td></tr>
+      <tr><td>Túnel WireGuard</td><td><code>sudo wg-quick up wg0</code> · <code>sudo wg-quick down wg0</code></td></tr>
     </table></div>
     <div class="tw"><table class="cmd">
       <tr><th>Quiero…</th><th>Comando</th></tr>
@@ -1886,12 +2395,14 @@ curl ifconfig.me
       <tr><td>Cerrar túnel</td><td><code>pkill -f "ssh -L 8080"</code></td></tr>
       <tr><td>Servidor: aplicar cambios</td><td><code>sudo sshd -t &amp;&amp; sudo systemctl restart ssh</code></td></tr>
       <tr><td>Depurar</td><td><code>ssh -v …</code> · <code>sudo journalctl -u ssh</code></td></tr>
+      <tr><td>WireGuard al arrancar</td><td><code>sudo systemctl enable --now wg-quick@wg0</code></td></tr>
+      <tr><td>Estado de WireGuard</td><td><code>sudo wg show</code> · <code>ip a show wg0</code> · <code>ip route get IP</code></td></tr>
     </table></div>
   </div>
 </section>
 
-<section class="slide" id="s8-2" data-title="Errores frecuentes">
-  <span class="kicker">8.2</span>
+<section class="slide" id="s9-2" data-title="Errores frecuentes">
+  <span class="kicker">9.2</span>
   <h2>Errores frecuentes</h2>
   <div class="tw"><table>
     <tr><th>Mensaje</th><th>Causa y solución</th><th></th></tr>
@@ -1904,12 +2415,16 @@ curl ifconfig.me
     <tr><td><code>bind … Address already in use</code></td><td>El puerto local del túnel ya está ocupado (¿un túnel anterior?). <code>pkill -f</code> o usa otro puerto.</td><td><a class="chip" href="#e-tunel-l">→</a></td></tr>
     <tr><td>El <code>-R</code> solo funciona dentro del servidor</td><td>Falta <code>GatewayPorts yes</code> (y recrear el túnel).</td><td><a class="chip" href="#e-tunel-r">→</a></td></tr>
     <tr><td>Cambio en <code>sshd_config</code> que "no hace nada"</td><td>No has reiniciado, o hay un valor anterior (primero gana) o en <code>sshd_config.d/</code>. Mira <code>sudo sshd -T</code>.</td><td><a class="chip" href="#e-2fa">→</a></td></tr>
+    <tr><td><code>wg show</code> sin <i>latest handshake</i></td><td>Claves cruzadas mal (cada <code>[Peer]</code> lleva la pública del otro), <code>Endpoint</code> o puerto UDP cerrado o sin redirigir.</td><td><a class="chip" href="#e-wg-cs">→</a></td></tr>
+    <tr><td>Hay handshake, pero no llego a la red remota ni a Internet</td><td><code>AllowedIPs</code> del cliente, <code>ip_forward</code> y NAT (o ruta de vuelta) en el servidor.</td><td><a class="chip" href="#e-wg-split">→</a></td></tr>
+    <tr><td><code>resolvconf: command not found</code></td><td>El <code>.conf</code> tiene <code>DNS =</code>: <code>sudo apt install openresolv</code>.</td><td><a class="chip" href="#e-wg-docker">→</a></td></tr>
+    <tr><td><code>Warning: `/etc/wireguard/wg0.conf' is world accessible</code></td><td>El fichero tiene la clave privada: <code>sudo chmod 600</code>.</td><td><a class="chip" href="#e-wg-cs">→</a></td></tr>
     <tr><td><code>Job for ssh.service failed</code></td><td>Error de sintaxis: <code>sudo sshd -t</code> dice la línea. Las sesiones abiertas siguen vivas: arréglalo desde ahí.</td><td><a class="chip" href="#e-root">→</a></td></tr>
   </table></div>
 </section>
 
-<section class="slide" id="s8-3" data-title="Matices importantes">
-  <span class="kicker">8.3</span>
+<section class="slide" id="s9-3" data-title="Matices importantes">
+  <span class="kicker">9.3</span>
   <h2>Matices importantes</h2>
   <div class="cols">
     <div class="prose">
@@ -1933,7 +2448,7 @@ curl ifconfig.me
 </section>
 
 <section class="slide" id="glosario" data-title="Glosario">
-  <span class="kicker">8.4</span>
+  <span class="kicker">9.4</span>
   <h2>Glosario</h2>
   <input class="gl-search" id="glQ" type="search" placeholder="Buscar término…" aria-label="Buscar en el glosario">
   <div class="gl" id="glL"></div>
@@ -2021,7 +2536,7 @@ if('IntersectionObserver' in window){
 }
 
 /* ── código: comando / # comentario / │ salida ── */
-const PROG=/(^|&amp;&amp; |; |\| )(sudo |tsocks )?(ssh-keygen|ssh-copy-id|ssh-agent|ssh-add|ssh|scp|sftp|rsync|sshfs|sshuttle|fusermount3|eval|sudo|tsocks|Get-Content|type)\b/g;
+const PROG=/(^|&amp;&amp; |; |\| )(sudo |tsocks )?(ssh-keygen|ssh-copy-id|ssh-agent|ssh-add|ssh|scp|sftp|rsync|sshfs|sshuttle|fusermount3|eval|sudo|tsocks|wg-quick|wg|docker|Get-Content|type)\b/g;
 $$('pre.sh code').forEach(c=>{
   const raw=c.textContent.replace(/^\n/,''); c.dataset.raw=raw;
   c.innerHTML=raw.split('\n').map(l=>{
@@ -2245,6 +2760,13 @@ if($('#tunW')){ $$('#tunBtns button').forEach(b=>b.addEventListener('click',()=>
     ['Fingerprint (huella)','cripto','Resumen corto de una clave pública (SHA256:…) para compararla a simple vista.'],
     ['GatewayPorts','sshd_config','Permite que los puertos de un túnel -R escuchen en todas las interfaces del servidor, no solo en localhost.'],
     ['AllowTcpForwarding','sshd_config','Interruptor general de los túneles -L, -R y -D en el servidor.'],
+    ['WireGuard','VPN','VPN de capa 3 en el kernel de Linux: interfaz wg0, UDP (51820) y claves públicas por equipo.'],
+    ['AllowedIPs','WireGuard','En cada [Peer]: qué destinos se envían a ese peer (rutas) y qué orígenes se aceptan de él.'],
+    ['Split tunnel','VPN','Solo algunas redes van por la VPN; Internet sigue saliendo por la conexión local. Lo contrario: túnel completo (0.0.0.0/0).'],
+    ['Handshake','WireGuard','Intercambio inicial con las claves de los dos peers. "latest handshake" en wg show indica que el túnel está vivo.'],
+    ['PersistentKeepalive','WireGuard','Paquete periódico que mantiene abierta la traducción NAT para que el servidor pueda llegar al cliente.'],
+    ['Site-to-site','VPN','Túnel entre dos pasarelas que une dos redes completas.'],
+    ['MASQUERADE','iptables','NAT de origen: los paquetes reenviados salen con la IP de la interfaz de salida, y las respuestas vuelven a ella.'],
     ['known_hosts','cliente','"Agenda" de claves de servidores conocidos. Protege contra Man-in-the-Middle.'],
     ['Man-in-the-Middle','ataque','Un atacante se interpone y se hace pasar por el servidor. known_hosts lo detecta.'],
     ['MASQUERADE','red','Regla NAT de iptables: los paquetes salen con la IP de la interfaz de salida.'],
