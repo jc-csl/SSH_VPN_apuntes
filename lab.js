@@ -1302,20 +1302,20 @@ function withAws(S){ S.write('pc','/home/alumno/.ssh/labsuser.pem',S.M.pc.f['/ho
 const pcKey=A=>A.tok('pc','/home/alumno/.ssh/id_ed25519');
 const cfgHas=(A,host,k,v)=>{ const c=A.cfg('pc','alumno',host); return v instanceof RegExp?v.test(c[k]||''):String(c[k]||'').toLowerCase()===String(v).toLowerCase(); };
 /* ── WireGuard: mundos de los ejercicios ── */
-const VPS_IP='203.0.113.10', PUB_A='198.51.100.20', PUB_B='198.51.100.70';
+const SRV_IP='203.0.113.10', PUB_A='198.51.100.20', PUB_B='198.51.100.70';
 const WGSHOW=/(^|\s)wg(\s+show\b|\s*$)/, IPA=/(^|\s)ip (-\w+ )*a(ddr?|ddress)?\b/;
-const VPSCFG=`Host vps\n    HostName ${VPS_IP}\n    User alumno\n    IdentityFile ~/.ssh/id_ed25519\n`;
+const SRVCFG=`Host servidor\n    HostName ${SRV_IP}\n    User alumno\n    IdentityFile ~/.ssh/id_ed25519\n`;
 const ADMIN={alumno:{home:'/home/alumno',sudo:true,nopass:true},root:{home:'/root'}};
-function withVps(S,o={}){ S.machine('vps',{host:'vps-vpn',ips:o.lan?[VPS_IP,'10.20.0.1']:[VPS_IP],pub:VPS_IP,gw:'203.0.113.1',pubDirect:true,users:{...ADMIN,alumno:{...ADMIN.alumno}},pkgs:['openssh-server','curl','netcat-openbsd','iptables']});
-  const t=withKey(S); S.authorize('vps','alumno',t); S.known('pc','alumno',VPS_IP,'vps'); S.write('pc','/home/alumno/.ssh/config',VPSCFG,0o644);
-  if(o.lan) S.machine('nas',{host:'nas',ips:['10.20.0.30'],gw:'10.20.0.1',inet:false,sshd:false,users:{root:{home:'/root'}},svc:[{port:80,bind:'0.0.0.0',name:'nas',http:'<h1>NAS de la empresa · 10.20.0.30</h1>\n<p>Copias de seguridad · Documentos compartidos</p>'}]}); }
+function withSrv(S,o={}){ S.machine('srv',{host:'servidor',ips:o.lan?[SRV_IP,'10.20.0.1']:[SRV_IP],pub:SRV_IP,gw:'203.0.113.1',pubDirect:true,users:{...ADMIN,alumno:{...ADMIN.alumno}},pkgs:['openssh-server','curl','netcat-openbsd','iptables']}); S.M.pc.host='cliente';
+  const t=withKey(S); S.authorize('srv','alumno',t); S.known('pc','alumno',SRV_IP,'srv'); S.write('pc','/home/alumno/.ssh/config',SRVCFG,0o644);
+  if(o.lan) S.machine('nas',{host:'nas',ips:['10.20.0.30'],gw:'10.20.0.254',inet:false,sshd:false,users:{root:{home:'/root'}},svc:[{port:80,bind:'0.0.0.0',name:'nas',http:'<h1>NAS de la empresa · 10.20.0.30</h1>\n<p>Copias de seguridad · Documentos compartidos</p>'}]}); }
 function wgDir(S,n){ S.pkg(n,'wireguard'); S.pkg(n,'wireguard-tools'); S.mkdir(n,'/etc/wireguard'); S.M[n].mode['/etc/wireguard']=0o700; }
 // el túnel del ejercicio de cliente-servidor, ya hecho
-function withWg(S){ withVps(S,{lan:true}); const kp=S.wgKey(), kv=S.wgKey();
-  for(const [n,k] of [['pc',kp],['vps',kv]]){ wgDir(S,n); S.write(n,'/etc/wireguard/private.key',k+'\n',0o600); S.write(n,'/etc/wireguard/public.key',S.wgPub(k)+'\n',0o644); }
-  S.write('vps','/etc/wireguard/wg0.conf',`[Interface]\nAddress = 10.8.0.1/24\nListenPort = 51820\nPrivateKey = ${kv}\n\n[Peer]\n# pc-aula\nPublicKey = ${S.wgPub(kp)}\nAllowedIPs = 10.8.0.2/32\n`,0o600);
-  S.write('pc','/etc/wireguard/wg0.conf',`[Interface]\nAddress = 10.8.0.2/24\nPrivateKey = ${kp}\n\n[Peer]\nPublicKey = ${S.wgPub(kv)}\nEndpoint = ${VPS_IP}:51820\nAllowedIPs = 10.8.0.0/24\nPersistentKeepalive = 25\n`,0o600);
-  S.wgUp('vps','wg0'); S.M.vps.enabled.add('wg-quick@wg0'); const W=S.wgUp('pc','wg0'); W.svc=false; W.port=41641; }
+function withWg(S){ withSrv(S,{lan:true}); const kp=S.wgKey(), kv=S.wgKey();
+  for(const [n,k] of [['pc',kp],['srv',kv]]){ wgDir(S,n); S.write(n,'/etc/wireguard/private.key',k+'\n',0o600); S.write(n,'/etc/wireguard/public.key',S.wgPub(k)+'\n',0o644); }
+  S.write('srv','/etc/wireguard/wg0.conf',`[Interface]\nAddress = 10.8.0.1/24\nListenPort = 51820\nPrivateKey = ${kv}\n\n# cliente1\n[Peer]\nPublicKey = ${S.wgPub(kp)}\nAllowedIPs = 10.8.0.2/32\n`,0o600);
+  S.write('pc','/etc/wireguard/wg0.conf',`[Interface]\nAddress = 10.8.0.2/24\nPrivateKey = ${kp}\n\n[Peer]\nPublicKey = ${S.wgPub(kv)}\nEndpoint = ${SRV_IP}:51820\nAllowedIPs = 10.8.0.0/24\nPersistentKeepalive = 25\n`,0o600);
+  S.wgUp('srv','wg0'); S.M.srv.enabled.add('wg-quick@wg0'); const W=S.wgUp('pc','wg0'); W.svc=false; W.port=41641; }
 const COMPOSE=`services:
   wireguard:
     image: lscr.io/linuxserver/wireguard:latest
@@ -1327,9 +1327,9 @@ const COMPOSE=`services:
       - PUID=1000
       - PGID=1000
       - TZ=Europe/Madrid
-      - SERVERURL=${VPS_IP}
+      - SERVERURL=${SRV_IP}
       - SERVERPORT=51820
-      - PEERS=pc
+      - PEERS=cliente
       - PEERDNS=auto
       - INTERNAL_SUBNET=10.13.13.0
       - ALLOWEDIPS=0.0.0.0/0
@@ -1343,7 +1343,7 @@ const COMPOSE=`services:
     restart: unless-stopped
 `;
 // dos sedes unidas por WireGuard (como el documento de referencia: Raspberry Pi en A, VM de Proxmox en B)
-function withSites(S){ const P=S.M.pc; P.host='pc-sedea'; P.ips=['192.168.1.50']; P.gw='192.168.1.1'; P.pub=PUB_A;
+function withSites(S){ const P=S.M.pc; P.host='equipo-a'; P.ips=['192.168.1.50']; P.gw='192.168.1.1'; P.pub=PUB_A;
   P.routes=[{net:'0.0.0.0/0',via:'192.168.1.1',dev:'eth0',def:true},{net:'192.168.1.0/24',dev:'eth0',src:'192.168.1.50'}];
   S.machine('gwa',{host:'raspberrypi',ips:['192.168.1.250'],gw:'192.168.1.1',pub:PUB_A,udpFwd:{18820:51820},os:'Debian GNU/Linux 12 (bookworm)',users:{...ADMIN,alumno:{...ADMIN.alumno}},pkgs:['openssh-server','curl','iptables']});
   S.machine('gwb',{host:'wg-sedeb',ips:['172.26.44.99'],gw:'172.26.44.254',pub:PUB_B,iface:'ens18',udpFwd:{18026:51820},users:{...ADMIN,alumno:{...ADMIN.alumno}},pkgs:['openssh-server','curl','iptables']});
@@ -1516,52 +1516,55 @@ const SPECS={
   sol:['ssh aws',"sudo sed -i 's/^#PermitTunnel no/PermitTunnel yes/' /etc/ssh/sshd_config","sudo sed -i 's/^#PermitRootLogin prohibit-password/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config",'sudo cp ~/.ssh/authorized_keys /root/.ssh/authorized_keys','sudo systemctl restart ssh','sudo sysctl -w net.ipv4.ip_forward=1','sudo iptables -t nat -A POSTROUTING -s 10.10.10.0/24 -o ens5 -j MASQUERADE','exit',
     'sudo ssh -i ~/.ssh/labsuser.pem -w any:any -fN root@54.234.203.133','sudo ip addr add 10.10.10.2/24 peer 10.10.10.1 dev tun0','sudo ip link set tun0 up','ssh aws "sudo ip addr add 10.10.10.1/24 peer 10.10.10.2 dev tun0 && sudo ip link set tun0 up"','ping -c 2 10.10.10.1',
     'sudo ip route add 54.234.203.133/32 via 192.168.8.1','sudo ip route add 0.0.0.0/1 via 10.10.10.1 dev tun0','sudo ip route add 128.0.0.0/1 via 10.10.10.1 dev tun0','curl ifconfig.me'], ans:['alumno','yes'] },
-'e-wg-cs':{ note:`Tu PC (<code>pc-aula</code>, 192.168.8.230) sale a Internet por el NAT del instituto. Tienes un servidor en Internet, <code>vps-vpn</code> (<code>${VPS_IP}</code>), con el atajo <code>ssh vps</code> (usuario alumno, sudo sin contraseña). En tu PC la contraseña de sudo es <code>alumno</code>. Ninguno de los dos tiene WireGuard instalado.`,
-  setup:S=>withVps(S),
-  checks:[['WireGuard instalado en el PC y en el VPS',A=>A.pkg('pc','wireguard-tools')&&A.pkg('vps','wireguard-tools')],
-    ['Claves privadas y wg0.conf solo legibles por root (600) en los dos equipos',A=>['pc','vps'].every(n=>{ const W=A.wg(n,'wg0'); if(!W||!W.priv) return false; const fs=A.files(n,/^\/etc\/wireguard\//).filter(f=>f.endsWith('.conf')||(A.f(n,f)||'').includes(W.priv)); return fs.length>1&&fs.every(f=>!(A.mode(n,f)&0o077)); }),'wg genkey | sudo tee fichero crea el fichero con permisos 644: después, sudo chmod 600 (o umask 077 antes de generarla)'],
-    ['VPS: wg0 activa con 10.8.0.1/24, ListenPort 51820 y arranque automático',A=>{ const W=A.wg('vps','wg0'); return W&&W.addr.includes('10.8.0.1/24')&&W.port===51820&&W.svc&&A.m('vps').enabled.has('wg-quick@wg0'); },'sudo systemctl enable --now wg-quick@wg0 (enable = al arrancar; --now = y ahora)'],
-    ['VPS: el [Peer] del PC lleva su clave pública y AllowedIPs = 10.8.0.2/32',A=>{ const W=A.wg('vps','wg0'), P=A.wg('pc','wg0'); return W&&P&&P.priv&&W.peers.some(p=>p.pub===A.wgPub(P.priv)&&p.allowed.join()==='10.8.0.2/32'); },'En el servidor, cada cliente es un [Peer] con SU IP del túnel en /32'],
-    ['PC: wg0 con 10.8.0.2/24 y Endpoint 203.0.113.10:51820',A=>{ const W=A.wg('pc','wg0'); return W&&W.addr.includes('10.8.0.2/24')&&W.peers.some(p=>p.ep&&p.ep.ip===VPS_IP&&p.ep.port===51820); }],
-    ['Handshake hecho y comprobado con wg show en los dos extremos',A=>A.hs(A.wg('pc','wg0'),A.wg('vps','wg0'))&&A.ran(WGSHOW,'pc')&&(A.ran(WGSHOW,'vps')||A.ran(/^ssh .*\bwg\b/,'pc')),'wg show necesita root: sudo wg show. Busca "latest handshake"'],
-    ['IP del túnel comprobada con ip a en el PC y en el VPS',A=>A.ran(IPA,'pc')&&(A.ran(IPA,'vps')||A.ran(/^ssh .*\bip (-\w+ )*a/,'pc'))],
-    ['ping por el túnel en los dos sentidos (10.8.0.1 ⇄ 10.8.0.2)',A=>A.seen({ping:'10.8.0.1',from:'pc'}).length>0&&A.seen({ping:'10.8.0.2',from:'vps'}).length>0]],
+'e-wg-cs':{ note:`Trabajas en el cliente (<code>cliente</code>, 192.168.8.230), que sale a Internet por el NAT del instituto. En Internet está el servidor, <code>servidor</code> (<code>${SRV_IP}</code>), con el atajo <code>ssh servidor</code> (usuario alumno, sudo sin contraseña). En el cliente la contraseña de sudo es <code>alumno</code>. Ninguno de los dos tiene WireGuard instalado.`,
+  setup:S=>withSrv(S),
+  checks:[['WireGuard instalado en el cliente y en el servidor',A=>A.pkg('pc','wireguard-tools')&&A.pkg('srv','wireguard-tools')],
+    ['Claves privadas y wg0.conf solo legibles por root (600) en los dos equipos',A=>['pc','srv'].every(n=>{ const W=A.wg(n,'wg0'); if(!W||!W.priv) return false; const fs=A.files(n,/^\/etc\/wireguard\//).filter(f=>f.endsWith('.conf')||(A.f(n,f)||'').includes(W.priv)); return fs.length>1&&fs.every(f=>!(A.mode(n,f)&0o077)); }),'wg genkey | sudo tee fichero crea el fichero con permisos 644: después, sudo chmod 600 (o umask 077 antes de generarla)'],
+    ['Servidor: wg0 activa con 10.8.0.1/24, ListenPort 51820 y arranque automático',A=>{ const W=A.wg('srv','wg0'); return W&&W.addr.includes('10.8.0.1/24')&&W.port===51820&&W.svc&&A.m('srv').enabled.has('wg-quick@wg0'); },'sudo systemctl enable --now wg-quick@wg0 (enable = al arrancar; --now = y ahora)'],
+    ['Servidor: el [Peer] del cliente lleva su clave pública y AllowedIPs = 10.8.0.2/32',A=>{ const W=A.wg('srv','wg0'), P=A.wg('pc','wg0'); return W&&P&&P.priv&&W.peers.some(p=>p.pub===A.wgPub(P.priv)&&p.allowed.join()==='10.8.0.2/32'); },'En el servidor, cada cliente es un [Peer] con SU IP del túnel en /32'],
+    ['Cliente: wg0 con 10.8.0.2/24 y Endpoint 203.0.113.10:51820',A=>{ const W=A.wg('pc','wg0'); return W&&W.addr.includes('10.8.0.2/24')&&W.peers.some(p=>p.ep&&p.ep.ip===SRV_IP&&p.ep.port===51820); }],
+    ['Handshake hecho y comprobado con wg show en los dos extremos',A=>A.hs(A.wg('pc','wg0'),A.wg('srv','wg0'))&&A.ran(WGSHOW,'pc')&&(A.ran(WGSHOW,'srv')||A.ran(/^ssh .*\bwg\b/,'pc')),'wg show necesita root: sudo wg show. Busca "latest handshake"'],
+    ['IP del túnel comprobada con ip a en el cliente y en el servidor',A=>A.ran(IPA,'pc')&&(A.ran(IPA,'srv')||A.ran(/^ssh .*\bip (-\w+ )*a/,'pc'))],
+    ['ping por el túnel en los dos sentidos (10.8.0.1 ⇄ 10.8.0.2)',A=>A.seen({ping:'10.8.0.1',from:'pc'}).length>0&&A.seen({ping:'10.8.0.2',from:'srv'}).length>0]],
   sol:['sudo apt install wireguard','wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key','sudo chmod 600 /etc/wireguard/private.key',
-    'sudo cat /etc/wireguard/public.key | ssh vps "cat > pc.pub"','ssh vps','sudo apt install wireguard','wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key','sudo chmod 600 /etc/wireguard/private.key',
-    {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.1/24\nListenPort = 51820\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n[Peer]\n# pc-aula\nPublicKey = $(cat pc.pub)\nAllowedIPs = 10.8.0.2/32\n'},
+    'sudo cat /etc/wireguard/public.key | ssh servidor "cat > cliente.pub"','ssh servidor','sudo apt install wireguard','wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key','sudo chmod 600 /etc/wireguard/private.key',
+    {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.1/24\nListenPort = 51820\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n# cliente1\n[Peer]\nPublicKey = $(cat cliente.pub)\nAllowedIPs = 10.8.0.2/32\n'},
     'sudo chmod 600 /etc/wireguard/wg0.conf','sudo systemctl enable --now wg-quick@wg0','sudo wg show','ip a show wg0','exit',
-    {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.2/24\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n[Peer]\nPublicKey = $(ssh vps "sudo cat /etc/wireguard/public.key")\nEndpoint = 203.0.113.10:51820\nAllowedIPs = 10.8.0.0/24\nPersistentKeepalive = 25\n'},
-    'sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo wg show','ip a show wg0','ping -c 3 10.8.0.1','ssh vps "ping -c 3 10.8.0.2"','ssh vps "sudo wg show"'], ans:['alumno'] },
-'e-wg-split':{ note:`El túnel del ejercicio anterior ya funciona: PC <code>10.8.0.2</code> ⇄ VPS <code>10.8.0.1</code> (wg0 en los dos; en el VPS arranca con el sistema). Detrás del VPS, en su segunda tarjeta (<code>eth1</code>, <code>10.20.0.1</code>), está la red privada de la empresa <code>10.20.0.0/24</code> con un NAS web en <code>10.20.0.30</code>. Sudo del PC: <code>alumno</code>; en el VPS, sin contraseña.`,
+    {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.2/24\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n[Peer]\nPublicKey = $(ssh servidor "sudo cat /etc/wireguard/public.key")\nEndpoint = 203.0.113.10:51820\nAllowedIPs = 10.8.0.0/24\nPersistentKeepalive = 25\n'},
+    'sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo wg show','ip a show wg0','ping -c 3 10.8.0.1','ssh servidor "ping -c 3 10.8.0.2"','ssh servidor "sudo wg show"'], ans:['alumno'] },
+'e-wg-split':{ note:`El túnel del ejercicio anterior ya funciona: cliente <code>10.8.0.2</code> ⇄ servidor <code>10.8.0.1</code> (wg0 en los dos; en el servidor arranca con el sistema). Detrás del servidor, en su segunda tarjeta (<code>eth1</code>, <code>10.20.0.1</code>), está la red privada de la empresa <code>10.20.0.0/24</code> con un NAS web en <code>10.20.0.30</code>. La puerta de enlace de esa red es el router de la empresa (<code>10.20.0.254</code>), no el servidor. Sudo del cliente: <code>alumno</code>; en el servidor, sin contraseña.`,
   setup:S=>withWg(S),
   checks:[['Has comprobado por dónde sale cada destino (ip route get)',A=>A.ran(/\bip (-\w+ )*r\w* get\b/,'pc')],
-    ['VPS: reenvío de paquetes activado y persistente',A=>A.m('vps').sysctl['net.ipv4.ip_forward']==='1'&&[...A.files('vps',/^\/etc\/sysctl\.d\/.+\.conf$/),'/etc/sysctl.conf'].some(f=>A.sysFile('vps',f).some(([k,v])=>k==='net.ipv4.ip_forward'&&v==='1')),'sysctl -w se pierde al reiniciar: guárdalo en /etc/sysctl.d/99-wireguard.conf y aplícalo con sudo sysctl -p ese_fichero'],
+    ['Servidor: reenvío de paquetes activado y persistente',A=>A.m('srv').sysctl['net.ipv4.ip_forward']==='1'&&[...A.files('srv',/^\/etc\/sysctl\.d\/.+\.conf$/),'/etc/sysctl.conf'].some(f=>A.sysFile('srv',f).some(([k,v])=>k==='net.ipv4.ip_forward'&&v==='1')),'sysctl -w se pierde al reiniciar: guárdalo en /etc/sysctl.d/99-wireguard.conf y aplícalo con sudo sysctl -p ese_fichero'],
+    ['Servidor: NAT hacia la red de la empresa (MASQUERADE por eth1 en PostUp/PostDown)',A=>{ const c=A.conf('srv','/etc/wireguard/wg0.conf'), m=x=>/MASQUERADE/.test(x)&&/-o eth1\b/.test(x); return c.iface.post.some(m)&&c.iface.postdown.some(m)&&A.m('srv').nat.some(n=>n.out==='eth1'); },'El NAS responde a su puerta de enlace (10.20.0.254), que no conoce 10.8.0.0/24. Con MASQUERADE por eth1 el NAS ve llegar los paquetes desde 10.20.0.1 y responde al servidor'],
     ['Split tunnel: llegas al NAS 10.20.0.30 a través de la VPN',A=>A.seen({svc:'nas',from:'pc'}).length>0],
     ['Split tunnel: Internet te sigue viendo con la IP del aula',A=>A.seen({ip:NAT_AULA,from:'pc',wg:true,full:false}).length>0],
-    ['Túnel completo: Internet te ve con la IP del VPS',A=>A.seen({ip:VPS_IP,from:'pc',full:true}).length>0,'Con AllowedIPs = 0.0.0.0/0 el VPS reenvía hacia Internet: necesita MASQUERADE de 10.8.0.0/24 por eth0'],
-    ['VPS: el NAT se activa y se quita con wg0 (PostUp/PostDown en wg0.conf)',A=>{ const c=A.conf('vps','/etc/wireguard/wg0.conf'); return c.iface.post.some(x=>/MASQUERADE/.test(x))&&c.iface.postdown.some(x=>/MASQUERADE/.test(x))&&A.m('vps').nat.some(n=>n.out==='eth0'); }],
-    ['Terminas en split tunnel: AllowedIPs = 10.8.0.0/24, 10.20.0.0/24 en el PC',A=>{ const W=A.wg('pc','wg0'); return W&&!W.full&&W.peers.some(p=>p.allowed.includes('10.20.0.0/24')&&p.allowed.includes('10.8.0.0/24')); }],
-    ['El VPS mantiene AllowedIPs = 10.8.0.2/32 para el PC',A=>{ const W=A.wg('vps','wg0'); return W&&W.peers.some(p=>p.allowed.join()==='10.8.0.2/32'); },'En el servidor, AllowedIPs del peer dice qué IP de origen acepta de ese cliente: no cambia con split ni con full']],
+    ['Túnel completo: Internet te ve con la IP del servidor',A=>A.seen({ip:SRV_IP,from:'pc',full:true}).length>0,'Con AllowedIPs = 0.0.0.0/0 el servidor reenvía hacia Internet: necesita MASQUERADE de 10.8.0.0/24 por eth0'],
+    ['Servidor: NAT hacia Internet (MASQUERADE por eth0 en PostUp/PostDown)',A=>{ const c=A.conf('srv','/etc/wireguard/wg0.conf'), m=x=>/MASQUERADE/.test(x)&&/-o eth0\b/.test(x); return c.iface.post.some(m)&&c.iface.postdown.some(m)&&A.m('srv').nat.some(n=>n.out==='eth0'); }],
+    ['Terminas en split tunnel: AllowedIPs = 10.8.0.0/24, 10.20.0.0/24 en el cliente',A=>{ const W=A.wg('pc','wg0'); return W&&!W.full&&W.peers.some(p=>p.allowed.includes('10.20.0.0/24')&&p.allowed.includes('10.8.0.0/24')); }],
+    ['El servidor mantiene AllowedIPs = 10.8.0.2/32 para el cliente',A=>{ const W=A.wg('srv','wg0'); return W&&W.peers.some(p=>p.allowed.join()==='10.8.0.2/32'); },'En el servidor, AllowedIPs del peer dice qué IP de origen acepta de ese cliente: no cambia con split ni con full']],
   sol:['ip route get 10.20.0.30','curl 10.20.0.30',"sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.8.0.0/24, 10.20.0.0/24|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','ip route get 10.20.0.30','curl 10.20.0.30',
-    'ssh vps',"echo 'net.ipv4.ip_forward=1' | sudo tee /etc/sysctl.d/99-wireguard.conf",'sudo sysctl -p /etc/sysctl.d/99-wireguard.conf','exit','curl 10.20.0.30','curl ifconfig.me',
+    'ssh servidor',"echo 'net.ipv4.ip_forward=1' | sudo tee /etc/sysctl.d/99-wireguard.conf",'sudo sysctl -p /etc/sysctl.d/99-wireguard.conf','exit','curl 10.20.0.30',
+    'ssh servidor',"sudo sed -i '5i PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o eth1 -j MASQUERADE' /etc/wireguard/wg0.conf","sudo sed -i '6i PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o eth1 -j MASQUERADE' /etc/wireguard/wg0.conf",
+    'sudo systemctl restart wg-quick@wg0','exit','curl 10.20.0.30','curl ifconfig.me',
     "sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 0.0.0.0/0|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','ip route get 8.8.8.8','curl ifconfig.me',
-    'ssh vps',"sudo sed -i '4i PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE' /etc/wireguard/wg0.conf","sudo sed -i '5i PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE' /etc/wireguard/wg0.conf",
+    'ssh servidor',"sudo sed -i '7i PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE' /etc/wireguard/wg0.conf","sudo sed -i '8i PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE' /etc/wireguard/wg0.conf",
     'sudo systemctl restart wg-quick@wg0','sudo iptables -t nat -L POSTROUTING -n -v','exit','curl ifconfig.me',
     "sudo sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.8.0.0/24, 10.20.0.0/24|' /etc/wireguard/wg0.conf",'sudo wg-quick down wg0','sudo wg-quick up wg0','curl ifconfig.me','curl 10.20.0.30'], ans:['alumno'] },
-'e-wg-docker':{ note:`Mismo VPS (<code>ssh vps</code>, ${VPS_IP}, sudo sin contraseña), pero esta vez sin WireGuard instalado: montarás el servidor con Docker y la imagen <code>lscr.io/linuxserver/wireguard</code>. Tu PC ya tiene <code>wireguard-tools</code>; sudo: <code>alumno</code>.`,
-  setup:S=>{ withVps(S); S.pkg('pc','wireguard'); S.pkg('pc','wireguard-tools'); S.mkdir('pc','/etc/wireguard'); S.M.pc.mode['/etc/wireguard']=0o700; },
-  checks:[['Docker y el plugin compose instalados en el VPS',A=>A.pkg('vps','docker.io')&&A.pkg('vps','docker-compose-v2')],
-    ['Contenedor wireguard en marcha con NET_ADMIN y 51820/udp publicado',A=>A.ctrs('vps').some(c=>c.running&&(c.caps.includes('NET_ADMIN')||c.priv)&&c.ports.some(p=>p.proto==='udp'&&p.host===51820&&p.ctr===51820)),'El puerto de WireGuard es UDP: "51820:51820/udp" (sin /udp, Docker publica TCP)'],
-    ['El contenedor ha generado la configuración del cliente (peer_pc/peer_pc.conf)',A=>A.files('vps',/\/peer_pc\/peer_pc\.conf$/).length>0,'PEERS=pc crea /config/peer_pc/peer_pc.conf (en el VPS: ./config/peer_pc/)'],
-    ['PC: wg0 levantada con esa configuración (DNS incluido: hace falta openresolv)',A=>{ const W=A.wg('pc','wg0'); return W&&W.dns.length>0&&A.ctrs('vps').some(c=>{ const S=(A.m(c.mach)||{wg:{}}).wg.wg0; return S&&S.priv&&W.peers.some(p=>p.pub===A.wgPub(S.priv)); }); }],
-    ['Has mirado el handshake dentro del contenedor (docker exec … wg show)',A=>A.ran(/docker exec .*\bwg\b/)&&A.ctrs('vps').some(c=>A.hs(A.wg('pc','wg0'),(A.m(c.mach)||{wg:{}}).wg.wg0))],
+'e-wg-docker':{ note:`Mismo servidor (<code>ssh servidor</code>, ${SRV_IP}, sudo sin contraseña), pero esta vez sin WireGuard instalado: montarás el servidor con Docker y la imagen <code>lscr.io/linuxserver/wireguard</code>. El cliente ya tiene <code>wireguard-tools</code>; sudo: <code>alumno</code>.`,
+  setup:S=>{ withSrv(S); S.pkg('pc','wireguard'); S.pkg('pc','wireguard-tools'); S.mkdir('pc','/etc/wireguard'); S.M.pc.mode['/etc/wireguard']=0o700; },
+  checks:[['Docker y el plugin compose instalados en el servidor',A=>A.pkg('srv','docker.io')&&A.pkg('srv','docker-compose-v2')],
+    ['Contenedor wireguard en marcha con NET_ADMIN y 51820/udp publicado',A=>A.ctrs('srv').some(c=>c.running&&(c.caps.includes('NET_ADMIN')||c.priv)&&c.ports.some(p=>p.proto==='udp'&&p.host===51820&&p.ctr===51820)),'El puerto de WireGuard es UDP: "51820:51820/udp" (sin /udp, Docker publica TCP)'],
+    ['El contenedor ha generado la configuración del cliente (peer_cliente/peer_cliente.conf)',A=>A.files('srv',/\/peer_cliente\/peer_cliente\.conf$/).length>0,'PEERS=cliente crea /config/peer_cliente/peer_cliente.conf (en el servidor: ./config/peer_cliente/)'],
+    ['Cliente: wg0 levantada con esa configuración (DNS incluido: hace falta openresolv)',A=>{ const W=A.wg('pc','wg0'); return W&&W.dns.length>0&&A.ctrs('srv').some(c=>{ const S=(A.m(c.mach)||{wg:{}}).wg.wg0; return S&&S.priv&&W.peers.some(p=>p.pub===A.wgPub(S.priv)); }); }],
+    ['Has mirado el handshake dentro del contenedor (docker exec … wg show)',A=>A.ran(/docker exec .*\bwg\b/)&&A.ctrs('srv').some(c=>A.hs(A.wg('pc','wg0'),(A.m(c.mach)||{wg:{}}).wg.wg0))],
     ['ping a 10.13.13.1, el servidor dentro del contenedor',A=>A.seen({ping:'10.13.13.1',from:'pc'}).length>0],
-    ['Internet te ve con la IP del VPS',A=>A.seen({ip:VPS_IP,from:'pc',full:true}).length>0]],
-  sol:['ssh vps','sudo apt install docker.io docker-compose-v2','mkdir ~/wireguard','cd ~/wireguard',{line:"cat > compose.yaml << 'EOF'",body:COMPOSE},
+    ['Internet te ve con la IP del servidor',A=>A.seen({ip:SRV_IP,from:'pc',full:true}).length>0]],
+  sol:['ssh servidor','sudo apt install docker.io docker-compose-v2','mkdir ~/wireguard','cd ~/wireguard',{line:"cat > compose.yaml << 'EOF'",body:COMPOSE},
     'sudo docker compose up -d','sudo docker compose ps','sudo docker compose logs','ls config','sudo docker exec wireguard wg show','exit',
-    'ssh vps "cat wireguard/config/peer_pc/peer_pc.conf" | sudo tee /etc/wireguard/wg0.conf','sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo apt install openresolv','sudo wg-quick up wg0',
-    'ping -c 3 10.13.13.1','curl ifconfig.me','ssh vps "sudo docker exec wireguard wg show"'], ans:['alumno'] },
-'e-wg-s2s':{ note:`Estás en un PC de la <b>sede A</b> (<code>192.168.1.50</code>). Pasarelas: sede A, una Raspberry Pi (<code>ssh sede-a</code>, 192.168.1.250, interfaz eth0); sede B, una VM Ubuntu (<code>ssh sede-b</code>, 172.26.44.99, entra por DDNS). Las dos con usuario alumno y sudo sin contraseña. Los routers ya redirigen <code>sede-a.ddns.net:18820/udp → 192.168.1.250:51820</code> y <code>sede-b.ddns.net:18026/udp → 172.26.44.99:51820</code>. En la sede B hay una intranet en <code>172.26.44.20</code>. Sudo de tu PC: <code>alumno</code>.`,
+    'ssh servidor "cat wireguard/config/peer_cliente/peer_cliente.conf" | sudo tee /etc/wireguard/wg0.conf','sudo chmod 600 /etc/wireguard/wg0.conf','sudo wg-quick up wg0','sudo apt install openresolv','sudo wg-quick up wg0',
+    'ping -c 3 10.13.13.1','curl ifconfig.me','ssh servidor "sudo docker exec wireguard wg show"'], ans:['alumno'] },
+'e-wg-s2s':{ note:`Estás en un equipo de la <b>sede A</b> (<code>192.168.1.50</code>). Pasarelas: sede A, una Raspberry Pi (<code>ssh sede-a</code>, 192.168.1.250, interfaz eth0); sede B, una VM Ubuntu (<code>ssh sede-b</code>, 172.26.44.99, entra por DDNS). Las dos con usuario alumno y sudo sin contraseña. Los routers ya redirigen <code>sede-a.ddns.net:18820/udp → 192.168.1.250:51820</code> y <code>sede-b.ddns.net:18026/udp → 172.26.44.99:51820</code>. En la sede B hay una intranet en <code>172.26.44.20</code>. Sudo de tu equipo: <code>alumno</code>.`,
   setup:S=>withSites(S),
   checks:[['Claves de cada sede generadas y protegidas (host-a.key / host-b.key, 600)',A=>[['gwa','host-a'],['gwb','host-b']].every(([n,k])=>A.f(n,`/etc/wireguard/${k}.key`)&&!(A.mode(n,`/etc/wireguard/${k}.key`)&0o077))],
     ['Sede A: wgA 10.0.0.1/30; su peer (B) con AllowedIPs 172.26.44.0/24, 10.0.0.0/30 y Endpoint sede-b.ddns.net:18026',A=>{ const W=A.wg('gwa','wgA'), B=A.wg('gwb','wgB'); return W&&B&&B.priv&&W.addr.includes('10.0.0.1/30')&&W.peers.some(p=>p.pub===A.wgPub(B.priv)&&p.allowed.includes('172.26.44.0/24')&&p.allowed.includes('10.0.0.0/30')&&p.ep&&p.ep.ip===PUB_B&&p.ep.port===18026); },'El Endpoint es el puerto EXTERNO del router de la otra sede (18026), no el 51820'],
@@ -1569,10 +1572,10 @@ const SPECS={
     ['Las dos pasarelas reenvían (ip_forward) y enmascaran por su interfaz LAN',A=>A.m('gwa').sysctl['net.ipv4.ip_forward']==='1'&&A.m('gwb').sysctl['net.ipv4.ip_forward']==='1'&&A.m('gwa').nat.some(n=>n.out==='eth0')&&A.m('gwb').nat.some(n=>n.out==='ens18'),'La sede B es una VM de Proxmox: su interfaz es ens18 (ip -c a), no eth0'],
     ['wg-quick@wgA y wg-quick@wgB habilitados y en marcha',A=>A.m('gwa').enabled.has('wg-quick@wgA')&&A.m('gwb').enabled.has('wg-quick@wgB')&&(A.wg('gwa','wgA')||{}).svc&&(A.wg('gwb','wgB')||{}).svc],
     ['Handshake entre sedes comprobado con wg show',A=>A.hs(A.wg('gwa','wgA'),A.wg('gwb','wgB'))&&A.tried(/(^|\s|")(sudo )?wg( show\b|\s*"?$)/)],
-    ['PC de la sede A: ruta a 172.26.44.0/24 por la Raspberry y la intranet de B responde',A=>A.m('pc').routes.some(r=>r.net==='172.26.44.0/24'&&r.via==='192.168.1.250')&&A.seen({svc:'intranet-b',from:'pc'}).length>0,'Tu PC no sabe que 172.26.44.0/24 está tras la Raspberry: sudo ip route add 172.26.44.0/24 via 192.168.1.250'],
+    ['Equipo de la sede A: ruta a 172.26.44.0/24 por la Raspberry y la intranet de B responde',A=>A.m('pc').routes.some(r=>r.net==='172.26.44.0/24'&&r.via==='192.168.1.250')&&A.seen({svc:'intranet-b',from:'pc'}).length>0,'Tu equipo no sabe que 172.26.44.0/24 está tras la Raspberry: sudo ip route add 172.26.44.0/24 via 192.168.1.250'],
     ['Desde la sede B llegas a un equipo de la sede A (ping 192.168.1.50)',A=>A.seen({ping:'192.168.1.50',from:'gwb'}).length>0],
-    ['Internet sigue saliendo por cada sede (sin 0.0.0.0/0)',A=>{ const i=A.E.seen.findIndex(x=>x.svc==='intranet-b'); return i>=0&&A.E.seen.slice(i).some(x=>x.ip===PUB_A&&x.from==='pc')&&!['gwa','gwb'].some(n=>Object.values(A.m(n).wg).some(W=>W.full)); },'Después de montar el túnel, curl ifconfig.me desde el PC debe seguir dando la IP de la sede A'],
-    ['Tras reiniciar una pasarela, el túnel vuelve solo',A=>Object.values(A.flags.reboot||{}).some(i=>A.E.seen.slice(i).some(x=>x.svc==='intranet-b'&&x.from==='pc')),'sudo reboot en una pasarela y vuelve a probar curl 172.26.44.20 desde el PC']],
+    ['Internet sigue saliendo por cada sede (sin 0.0.0.0/0)',A=>{ const i=A.E.seen.findIndex(x=>x.svc==='intranet-b'); return i>=0&&A.E.seen.slice(i).some(x=>x.ip===PUB_A&&x.from==='pc')&&!['gwa','gwb'].some(n=>Object.values(A.m(n).wg).some(W=>W.full)); },'Después de montar el túnel, curl ifconfig.me desde tu equipo debe seguir dando la IP de la sede A'],
+    ['Tras reiniciar una pasarela, el túnel vuelve solo',A=>Object.values(A.flags.reboot||{}).some(i=>A.E.seen.slice(i).some(x=>x.svc==='intranet-b'&&x.from==='pc')),'sudo reboot en una pasarela y vuelve a probar curl 172.26.44.20 desde tu equipo']],
   sol:['ssh sede-a "ip -c a"','ssh sede-b "ip -c a"','ssh sede-a "sudo apt install -y wireguard"','ssh sede-b "sudo apt install -y wireguard"',
     'ssh sede-a "wg genkey | sudo tee /etc/wireguard/host-a.key | wg pubkey | sudo tee /etc/wireguard/host-a.pub"','ssh sede-b "wg genkey | sudo tee /etc/wireguard/host-b.key | wg pubkey | sudo tee /etc/wireguard/host-b.pub"',
     'ssh sede-a "sudo chmod 600 /etc/wireguard/host-a.key"','ssh sede-b "sudo chmod 600 /etc/wireguard/host-b.key"',
