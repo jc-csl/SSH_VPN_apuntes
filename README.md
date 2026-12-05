@@ -1,6 +1,6 @@
 # Web de ejercicios · SSH, túneles y VPN WireGuard
 
-Versión online: https://jc-csl.github.io/SSH_VPN_apuntes/ · Repositorio: `git clone https://github.com/jc-csl/SSH_VPN_apuntes.git`
+Versión online: https://jc-csl.github.io/Apuntes_interactivos_SSH_VPN/ · Repositorio: `git clone https://github.com/jc-csl/Apuntes_interactivos_SSH_VPN.git`
 
 Administración de Sistemas Informáticos en Red · Servicios en Red e Internet · CFGS ASIR · Centro San Luis. Profesor: Juan Carlos San Román. Generada el 19/11/2026 a partir de "Apuntes SSH. Slides. I" (Tutorial completo de SSH: de novato a experto en conexiones seguras) y "Apuntes SSH. Slides. II" (Domina el pivoting, guía práctica de SSH tunneling). **Versión 2** (02/12/2026): añadida la unidad de **VPN con WireGuard** (teoría y 4 laboratorios).
 
