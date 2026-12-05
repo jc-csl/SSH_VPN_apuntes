@@ -1598,7 +1598,7 @@ const SPECS={
     CLAVE_PUBLICA_CLIENTE:['cat /home/alumno/cliente.pub (servidor)','clave pública del cliente',['srv','/home/alumno/cliente.pub']],
     CLAVE_PUBLICA_SERVIDOR:['cat public.key (servidor, como root)','clave pública del servidor',['srv','/etc/wireguard/public.key']],
     CLAVE_PRIVADA_CLIENTE:['cat private.key (cliente, como root)','clave privada del cliente',['pc','/etc/wireguard/private.key']]} },
-'e-wg-split':{ note:`El túnel del ejercicio anterior ya funciona: cliente <code>10.8.0.2</code> ⇄ servidor <code>10.8.0.1</code> (wg0 en los dos; en el servidor arranca con el sistema). Detrás del servidor, en su segunda tarjeta (<code>eth1</code>, <code>10.20.0.1</code>), está la red privada de la empresa <code>10.20.0.0/24</code> con un NAS web en <code>10.20.0.30</code>. La puerta de enlace de esa red es el router de la empresa (<code>10.20.0.254</code>), no el servidor. Sudo del cliente: <code>alumno</code>; en el servidor, sin contraseña.`,
+'e-wg-split':{ note:`El túnel del lab 1 ya funciona: cliente <code>10.8.0.2</code> ⇄ servidor <code>10.8.0.1</code> (wg0 en los dos; en el servidor arranca con el sistema). Detrás del servidor, en su segunda tarjeta (<code>eth1</code>, <code>10.20.0.1</code>), está la red privada de la empresa <code>10.20.0.0/24</code> con un NAS web en <code>10.20.0.30</code>. La puerta de enlace de esa red es el router de la empresa (<code>10.20.0.254</code>), no el servidor. Sudo del cliente: <code>alumno</code>; en el servidor, sin contraseña.`,
   setup:S=>withWg(S),
   checks:[['Has comprobado por dónde sale cada destino (ip route get)',A=>A.ran(/\bip (-\w+ )*r\w* get\b/,'pc')],
     ['Servidor: reenvío de paquetes activado y persistente',A=>A.m('srv').sysctl['net.ipv4.ip_forward']==='1'&&[...A.files('srv',/^\/etc\/sysctl\.d\/.+\.conf$/),'/etc/sysctl.conf'].some(f=>A.sysFile('srv',f).some(([k,v])=>k==='net.ipv4.ip_forward'&&v==='1')),'sysctl -w se pierde al reiniciar: guárdalo en /etc/sysctl.d/99-wireguard.conf y aplícalo con sudo sysctl -p ese_fichero'],
@@ -1664,6 +1664,28 @@ const SPECS={
     CLAVE_PUBLICA_SEDE_A:['ssh sede-a "sudo cat /etc/wireguard/host-a.pub"','clave pública de la sede A',['gwa','/etc/wireguard/host-a.pub']],
     CLAVE_PUBLICA_SEDE_B:['ssh sede-b "sudo cat /etc/wireguard/host-b.pub"','clave pública de la sede B',['gwb','/etc/wireguard/host-b.pub']]},
   tpl:[['wgA.conf (sede A)',tplSite('a','b','10.0.0.1/30')],['wgB.conf (sede B)',tplSite('b','a','10.0.0.2/30')]] }
+};
+
+SPECS['e-wg-entrega']={
+  note:`Estás en el cliente. El servidor <code>servidor</code> (203.0.113.10) tiene SSH disponible y sudo sin contraseña. Contraseña de sudo en el cliente: <code>alumno</code>.`,
+  setup:S=>withSrv(S),
+  checks:[
+    ['El servidor preparó las claves y la configuración en ~/cliente1 y el cliente recibió la carpeta por scp',A=>{
+      const files=['private.key','public.key','wg0.conf'];
+      return files.every(f=>A.f('srv','/home/alumno/cliente1/'+f)&&A.f('pc','/home/alumno/cliente1/'+f)===A.f('srv','/home/alumno/cliente1/'+f)&&A.f('pc','/etc/wireguard/'+f)===A.f('pc','/home/alumno/cliente1/'+f))&&A.ran(/^scp -r servidor:cliente1/,'pc')&&['srv','pc'].every(n=>!(A.mode(n,'/home/alumno/cliente1')&0o077)&&['private.key','wg0.conf'].every(f=>!(A.mode(n,'/home/alumno/cliente1/'+f)&0o077)));
+    }],
+    ...SPECS['e-wg-cs'].checks
+  ],
+  sol:['ssh servidor','sudo apt install wireguard','mkdir ~/cliente1','chmod 700 ~/cliente1',
+    'wg genkey | tee ~/cliente1/private.key | wg pubkey > ~/cliente1/public.key','chmod 600 ~/cliente1/private.key',
+    'wg genkey | sudo tee /etc/wireguard/private.key | wg pubkey | sudo tee /etc/wireguard/public.key','sudo chmod 600 /etc/wireguard/private.key',
+    {line:'sudo tee /etc/wireguard/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.1/24\nListenPort = 51820\nPrivateKey = $(sudo cat /etc/wireguard/private.key)\n\n[Peer]\nPublicKey = $(cat ~/cliente1/public.key)\nAllowedIPs = 10.8.0.2/32\n'},
+    'sudo chmod 600 /etc/wireguard/wg0.conf','sudo systemctl enable --now wg-quick@wg0','ip a show wg0',
+    {line:'cat > ~/cliente1/wg0.conf << EOF',body:'[Interface]\nAddress = 10.8.0.2/24\nPrivateKey = $(cat ~/cliente1/private.key)\n\n[Peer]\nPublicKey = $(sudo cat /etc/wireguard/public.key)\nEndpoint = 203.0.113.10:51820\nAllowedIPs = 10.8.0.0/24\nPersistentKeepalive = 25\n'},
+    'chmod 600 ~/cliente1/wg0.conf','exit','scp -r servidor:cliente1 ~/cliente1','chmod 700 ~/cliente1','chmod 600 ~/cliente1/private.key ~/cliente1/wg0.conf',
+    'sudo apt install wireguard','sudo cp ~/cliente1/private.key /etc/wireguard/private.key','sudo cp ~/cliente1/public.key /etc/wireguard/public.key','sudo cp ~/cliente1/wg0.conf /etc/wireguard/wg0.conf',
+    'sudo chmod 600 /etc/wireguard/private.key /etc/wireguard/wg0.conf','sudo wg-quick up wg0','ip a show wg0','ping -c 3 10.8.0.1','sudo wg show','ssh servidor "ping -c 3 10.8.0.2"','ssh servidor "sudo wg show"'],
+  ans:['alumno']
 };
 
 if(typeof module!=='undefined') module.exports={Env,SPECS,tokenize,parse,inCidr,splitScript,copyText};

@@ -53,6 +53,26 @@ try{
   if(peerCheck[1](e.A)) throw new Error('Se aceptó AllowedIPs incorrecto');
   console.log('✓ e-wg-cs: plantillas y edición con nano');
 }catch(x){ bad++; console.log('✗ e-wg-cs: plantillas y edición con nano:',x.message); }
+try{
+  const {splitScript,copyText}=require('./lab.js');
+  const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+  const section=html.match(/<section class="slide ex" id="e-wg-entrega"[\s\S]*?<details class="sol">([\s\S]*?)<\/details>/);
+  if(!section) throw new Error('No se encuentra la solución del laboratorio de entrega');
+  const e=Env(), spec=SPECS['e-wg-entrega'], err=e.setup(spec);
+  if(err) throw err;
+  e.E.answers=[...spec.ans];
+  for(const [,block] of section[1].matchAll(/<pre class="sh"><code>([\s\S]*?)<\/code><\/pre>/g))
+    for(const step of splitScript(copyText(un(block))))
+      if(await e.run(step.line,step.body)!==0) throw new Error('Falló: '+step.line);
+  const failed=spec.checks.filter(([,check])=>!check(e.A)).map(([title])=>title);
+  if(failed.length) throw new Error('Comprobaciones pendientes: '+failed.join(', '));
+  e.E.M.srv.mode['/home/alumno/cliente1']=0o755;
+  if(spec.checks[0][1](e.A)) throw new Error('Se aceptó una carpeta del servidor sin proteger');
+  e.E.M.srv.mode['/home/alumno/cliente1']=0o700;
+  e.E.M.pc.mode['/home/alumno/cliente1/private.key']=0o644;
+  if(spec.checks[0][1](e.A)) throw new Error('Se aceptó una clave privada sin proteger');
+  console.log('✓ e-wg-entrega: solución visible y protección de la carpeta');
+}catch(x){ bad++; console.log('✗ e-wg-entrega: solución visible:',x.message); }
 // casos sueltos: comando → texto que debe aparecer en la salida
 const e=Env(); e.setup(SPECS['e-tunel-l']); e.E.answers=[];
 for(const [cmd,want] of [['ssh -p22 server_aula hostname','server'],['ssh -lalumno -i~/.ssh/id_ed25519 192.168.8.105 hostname','server'],['ssh -oStrictHostKeyChecking=yes server_aula hostname','server'],
